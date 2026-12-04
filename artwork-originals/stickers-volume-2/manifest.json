@@ -1,0 +1,336 @@
+{
+  "schemaVersion": 1,
+  "collectionId": "daytripping-stickers-volume-2",
+  "title": "Daytripping - Sticker Expansion 02",
+  "assetCount": 12,
+  "generatedWith": "Built-in Imagegen",
+  "categories": [
+    {
+      "id": "family",
+      "labelHe": "המשפחה"
+    },
+    {
+      "id": "journey",
+      "labelHe": "מהדרך"
+    }
+  ],
+  "sourcePhotosIncluded": false,
+  "items": [
+    {
+      "id": "dt-v2-steve-coffee",
+      "file": "stickers/01-steve-coffee.png",
+      "labelHe": "סטיב, קפה ולדרך",
+      "altHe": "סטיב עם ספל קפה ותיק קטן לדרך",
+      "category": "family",
+      "tagsHe": [
+        "סטיב",
+        "קפה",
+        "דרך"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1254,
+      "height": 1254,
+      "alphaBounds": [
+        35,
+        2,
+        1214,
+        1254
+      ],
+      "transparentPixelFraction": 0.7733,
+      "edgeMaxAlpha": 3,
+      "bytes": 1053361,
+      "sha256": "7b16085a1ab82990dc51ef4348c6288b7b67c798a0112c626665c816ff94245a"
+    },
+    {
+      "id": "dt-v2-roni-map",
+      "file": "stickers/02-roni-map.png",
+      "labelHe": "רוני על המפה",
+      "altHe": "רוני עם משקפיים עגולים וזקן מלא קורא מפה",
+      "category": "family",
+      "tagsHe": [
+        "רוני",
+        "מסלול",
+        "מפה"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1254,
+      "height": 1254,
+      "alphaBounds": [
+        17,
+        17,
+        1236,
+        1238
+      ],
+      "transparentPixelFraction": 0.7999,
+      "edgeMaxAlpha": 0,
+      "bytes": 949669,
+      "sha256": "d3b4f876fb347988d7d9bc88d0229111f9b8966f399357f8dcee308f5383326a"
+    },
+    {
+      "id": "dt-v2-ruth-puddle",
+      "file": "stickers/03-ruth-puddle.png",
+      "labelHe": "רות בשלולית",
+      "altHe": "רות במעיל גשם צהוב ומגפיים אדומים משחקת בשלולית",
+      "category": "family",
+      "tagsHe": [
+        "רות",
+        "גשם",
+        "שלולית"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1254,
+      "height": 1254,
+      "alphaBounds": [
+        0,
+        33,
+        1240,
+        1212
+      ],
+      "transparentPixelFraction": 0.7175,
+      "edgeMaxAlpha": 1,
+      "bytes": 1370115,
+      "sha256": "073765ea1b0fcfd338e89cbffdedff0239b43f0d606e6d396cfc404c1ef61993"
+    },
+    {
+      "id": "dt-v2-family-umbrella",
+      "file": "stickers/04-family-umbrella.png",
+      "labelHe": "שלושתנו מתחת למטרייה",
+      "altHe": "סטיב, רוני ורות הולכים יחד מתחת למטרייה",
+      "category": "family",
+      "tagsHe": [
+        "משפחה",
+        "סטיב",
+        "רוני",
+        "רות",
+        "גשם"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1254,
+      "height": 1254,
+      "alphaBounds": [
+        0,
+        0,
+        1240,
+        1254
+      ],
+      "transparentPixelFraction": 0.6563,
+      "edgeMaxAlpha": 1,
+      "bytes": 1610031,
+      "sha256": "dd7daaa3bc1a787df8714939038c8518062b108eff7b4c3b48ade77083ce7164"
+    },
+    {
+      "id": "dt-v2-steve-ruth-pancakes",
+      "file": "stickers/05-steve-ruth-pancakes.png",
+      "labelHe": "מכינים פנקייק יחד",
+      "altHe": "סטיב ורות מערבבים בלילת פנקייק בקערה",
+      "category": "family",
+      "tagsHe": [
+        "סטיב",
+        "רות",
+        "בישול",
+        "פנקייק"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1222,
+      "height": 1287,
+      "alphaBounds": [
+        0,
+        9,
+        1208,
+        1287
+      ],
+      "transparentPixelFraction": 0.4312,
+      "edgeMaxAlpha": 1,
+      "bytes": 2471232,
+      "sha256": "4951791908f39bd8801545b2bdc969f1f3c7e5cf736d6b9a9ecc4a02469eb9f4"
+    },
+    {
+      "id": "dt-v2-roni-ruth-story",
+      "file": "stickers/06-roni-ruth-story.png",
+      "labelHe": "סיפור עם רוני",
+      "altHe": "רוני ורות קוראים ספר יחד מתחת לשמיכה",
+      "category": "family",
+      "tagsHe": [
+        "רוני",
+        "רות",
+        "ספר",
+        "בקתה"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1164,
+      "height": 1351,
+      "alphaBounds": [
+        0,
+        0,
+        1154,
+        1351
+      ],
+      "transparentPixelFraction": 0.4304,
+      "edgeMaxAlpha": 2,
+      "bytes": 2599719,
+      "sha256": "b96376c84907867a21abd4453bfb59ceccd367c2d64f38828c426f4560826a75"
+    },
+    {
+      "id": "dt-v2-weekend-suitcase",
+      "file": "stickers/07-weekend-suitcase.png",
+      "labelHe": "מזוודה לסוף שבוע",
+      "altHe": "מזוודת נסיעות בצבע חרדל עם רצועות ושמיכה מגולגלת",
+      "category": "journey",
+      "tagsHe": [
+        "אריזה",
+        "מזוודה",
+        "שמיכה"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1536,
+      "height": 1024,
+      "alphaBounds": [
+        0,
+        41,
+        1512,
+        1024
+      ],
+      "transparentPixelFraction": 0.4968,
+      "edgeMaxAlpha": 1,
+      "bytes": 2793056,
+      "sha256": "9010c4523ec0685a59657c114116e4567d2f78d06794199b3ae66b8b282d1d1b"
+    },
+    {
+      "id": "dt-v2-cocoa-for-three",
+      "file": "stickers/08-cocoa-for-three.png",
+      "labelHe": "שוקו לשלושה",
+      "altHe": "שני ספלי שוקו וספל קטן לפעוטה עם אדים ומרשמלו",
+      "category": "journey",
+      "tagsHe": [
+        "שוקו",
+        "משפחה",
+        "חורף"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1536,
+      "height": 1024,
+      "alphaBounds": [
+        45,
+        19,
+        1498,
+        1002
+      ],
+      "transparentPixelFraction": 0.69,
+      "edgeMaxAlpha": 0,
+      "bytes": 2119870,
+      "sha256": "0dae3a721ff32cce457356a1a563940c19110366d67eb5ec11708352bf4fc300"
+    },
+    {
+      "id": "dt-v2-mushroom-pasta",
+      "file": "stickers/09-mushroom-pasta.png",
+      "labelHe": "פסטה בבקתה",
+      "altHe": "סיר פסטה עם פטריות ושום וכף עץ",
+      "category": "journey",
+      "tagsHe": [
+        "פסטה",
+        "בישול",
+        "פטריות"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1254,
+      "height": 1254,
+      "alphaBounds": [
+        0,
+        17,
+        1246,
+        1254
+      ],
+      "transparentPixelFraction": 0.5785,
+      "edgeMaxAlpha": 1,
+      "bytes": 1888896,
+      "sha256": "b47626885d99933e02de2b46c143d000bfa365aa97bb9b437b649d8f5428897c"
+    },
+    {
+      "id": "dt-v2-rain-boots",
+      "file": "stickers/10-rain-boots.png",
+      "labelHe": "גדולים וקטנים בגשם",
+      "altHe": "מגפי גשם בצבע חרדל ליד מגפיים אדומים קטנים",
+      "category": "journey",
+      "tagsHe": [
+        "מגפיים",
+        "גשם",
+        "שלולית"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1254,
+      "height": 1254,
+      "alphaBounds": [
+        0,
+        17,
+        1240,
+        1254
+      ],
+      "transparentPixelFraction": 0.5205,
+      "edgeMaxAlpha": 1,
+      "bytes": 2110716,
+      "sha256": "240ac35cb1d491b5590cea3eb620c9c5d7e86423679ecd8b7cc6adfeda757be4"
+    },
+    {
+      "id": "dt-v2-mountain-matchbox",
+      "file": "stickers/11-mountain-matchbox.png",
+      "labelHe": "מזכרת קטנה מהדרך",
+      "altHe": "קופסת גפרורים עם איור כביש מתפתל וברושים",
+      "category": "journey",
+      "tagsHe": [
+        "גפרורים",
+        "מזכרת",
+        "דרך"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1254,
+      "height": 1254,
+      "alphaBounds": [
+        0,
+        17,
+        1230,
+        1254
+      ],
+      "transparentPixelFraction": 0.6346,
+      "edgeMaxAlpha": 1,
+      "bytes": 1640025,
+      "sha256": "411af89ff9e1553e514fe387bc898f58be9495734880b83df69da956b5c0107e"
+    },
+    {
+      "id": "dt-v2-little-art-kit",
+      "file": "stickers/12-little-art-kit.png",
+      "labelHe": "יוצרים בצימר",
+      "altHe": "מחברת ציור פתוחה, צבעים ומספריים ליצירה",
+      "category": "journey",
+      "tagsHe": [
+        "יצירה",
+        "ציור",
+        "צימר"
+      ],
+      "mimeType": "image/png",
+      "transparent": true,
+      "width": 1254,
+      "height": 1254,
+      "alphaBounds": [
+        0,
+        4,
+        1228,
+        1254
+      ],
+      "transparentPixelFraction": 0.4102,
+      "edgeMaxAlpha": 1,
+      "bytes": 2559766,
+      "sha256": "6826d4fbd7aceb2689789f53d19015fda4f87466c53d9c8838be92c6a1af1f2e"
+    }
+  ]
+}

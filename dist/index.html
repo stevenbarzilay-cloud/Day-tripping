@@ -35,7 +35,8 @@
 <script src="app.js"></script>
 <script>
   /* Works offline once opened. Quietly skipped where service workers are unavailable (file:// pages, embedded previews). */
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  /* The Android app carries the whole book inside itself, so it needs no worker (window.DaytrippingApp is its bridge). */
+  if ('serviceWorker' in navigator && !window.DaytrippingApp && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
   }
 </script>

@@ -317,3 +317,21 @@ The stutter came from cloning a live page for every strip and from scroll contai
 
 Live services untested (see README → Verification); no sync between devices; no turn-by-turn navigation or live traffic; OSRM demo server and Nominatim are rate-limited public services; Safari/iOS untested; the booklet's day pages place photos by the day chosen at upload, two per row.
 
+## 14. Edition 8 changes (album board, sticker pack 2, Android app)
+
+### Album board
+
+- Data: `state.board = {[day]: {items: [...], seen: {...}}}` (storage key still `daytripping-book-v5`; the old `state.stickers` list is migrated into board items and deleted). Item: `{id, kind: sticker|photo|note|text|list, x, y, w, r, z, flip, ref?, text?, style?, ids?}`; `x,y` are the item centre and `w` the width, as fractions of the 4:5 board, so the layout is identical at any size. `ref`/`ids` point at catalog, photo, journal-note or list-item **ids**, never indexes, so deleting or reordering elsewhere cannot re-point an item.
+- Photos and journal notes appear on their day's board once (`seen`) after `photosReady`; removing one keeps it removed, and "add to page" puts it back. Cards size with container-query units (`cqw`), so text scales with the item.
+- Gestures use pointer events with `touch-action:none` on items (the page swipe and arrow-key turning ignore items): drag, corner handle (scale + rotate), two-finger pinch. Everything is also reachable by keyboard and the tools row. Pitfall: a pinch that hits the width limit makes "bigger" a no-op, so tests must not assume growth after a max-out.
+- Sticker catalog: pack 1 is the sprite atlas (`assets/stickers.webp`, ids `dt-v1-0..5`); pack 2 is twelve standalone WebP files in `assets/stickers2/` (ids from `artwork-originals/stickers-volume-2/manifest.json`, `dt-v2-*`). The single-file build swaps in the smaller `-inline.webp` exports.
+- The pack-2 pictures show the family (Steve, Roni, Ruth). The repository is public — keep it private if that matters.
+- `booklet.js` draws the board per day (`boardCard`, `drawBoardItem`, board is 108×135 mm).
+
+### Android app
+
+- `android/` (see its README). WebView wrapper, minSdk 29, targetSdk 34, package `app.daytripping.book`. Files are packed under `assets/www` and answered in `shouldInterceptRequest` for the fake https host `appassets.androidplatform.net`; every other host (tiles, OSRM, Nominatim, Overpass) uses the network. `AppBridge` (`window.DaytrippingApp`) receives the PDF in base64 pieces and writes it to Downloads through MediaStore (no storage permission). The page checks for the bridge (`nativeApp()` in `app.js`), so the browser path is unchanged. The service worker is not registered inside the app; the back button asks `window.dtBack()`.
+- Built without Gradle: `aapt` + `javac --release 8` (no lambdas, `dx` cannot desugar) + `dx` + `zipalign` + `apksigner`, against the Robolectric `android-all` jar. `android/build.sh` documents the packages.
+- Verified: manifest/badging, signature (v1+v2+v3), zip alignment, uncompressed `resources.arsc`, every `dist/` file packed, the packed files running under the app origin in Chromium with a stand-in bridge (PDF bytes arrive intact), and the asset-server logic in a plain JVM.
+- **Not verified:** the APK has never been run on a phone or emulator (none available in the build sandbox): WebView behaviour, the file picker, location prompt, MediaStore save, the OSM tile server's response to the app's Referer/User-Agent, and the adaptive icon on a real launcher.
+

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Daytripping</string>
+    <string name="saved_to_downloads">הקובץ נשמר בתיקיית ההורדות</string>
+    <string name="save_failed">לא הצלחנו לשמור את הקובץ במכשיר</string>
+    <string name="no_pdf_viewer">אין במכשיר אפליקציה שפותחת קובצי PDF. הקובץ נמצא בתיקיית ההורדות.</string>
+    <string name="no_file_picker">לא נמצאה אפליקציה לבחירת תמונות</string>
+    <string name="reloading">הספר נטען מחדש…</string>
+</resources>

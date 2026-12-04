@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper">#ece3d0</color>
+    <color name="ink_blue">#47586e</color>
+    <color name="icon_backdrop">#3a4d66</color>
+</resources>

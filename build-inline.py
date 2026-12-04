@@ -23,6 +23,16 @@ for name in ['journey', 'kitchen', 'stickers']:
     uri = data_uri(dist / 'assets' / (name + '-inline.webp'), 'image/webp')
     css = css.replace('assets/' + name + '.webp', uri)
     app = app.replace('assets/' + name + '.webp', uri)
+# sticker pack 2: twelve standalone pictures; app.js builds each path from its file name, so hand it a lookup of smaller inline exports
+pack2 = {}
+for path in sorted((dist / 'assets' / 'stickers2').glob('*-inline.webp')):
+    pack2[path.name[:-len('-inline.webp')]] = data_uri(path, 'image/webp')
+import json
+marker = "'assets/stickers2/' + file + '.webp'"
+assert marker in app
+app = app.replace(marker, 'STICKERS2_INLINE[file]')
+assert '  const pack2 = [' in app
+app = app.replace('  const pack2 = [', '  const STICKERS2_INLINE = %s;\n  const pack2 = [' % json.dumps(pack2), 1)
 for name in ['noto-hebrew', 'noto-serif-hebrew']:
     css = css.replace('assets/' + name + '.woff', data_uri(dist / 'assets' / (name + '.woff'), 'font/woff'))
 grain = data_uri(dist / 'assets' / 'paper-grain.png', 'image/png')

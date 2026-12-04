@@ -433,57 +433,85 @@
     if (index === 3) L.page.draws.push(ctx => sticker(ctx, L.assets.stickers, 0, M + 14, H - 38, 22, -6));
   }
 
-  /* One chapter per day: photos as polaroids, the moments written down, the stickers chosen for that day. */
-  function buildDay(L, day, d, a, content) {
+  /* One page per day: the album page exactly as the family arranged it (stickers, photos, notes, text, lists). */
+  const BOARD_W = 108, BOARD_H = BOARD_W * 1.25;
+  function boardCard(ctx, it, w) {
+    const lineX = (str, pad) => hasHebrew(str) ? w / 2 - pad : -w / 2 + pad;
+    if (it.kind === 'list') {
+      const padX = .07 * w, titleSize = .09 * w, rowSize = .074 * w, boxS = .052 * w, textPad = padX + .09 * w, innerW = w - padX - textPad;
+      font(ctx, rowSize);
+      const rows = (it.rows.length ? it.rows : [{text: 'אין פריטים', done: false}]).map(r => ({...r, lines: wrap(ctx, r.text, innerW)}));
+      const head = .02 * w + .06 * w + titleSize * 1.3 + .035 * w;
+      const h = head + rows.reduce((s, r) => s + r.lines.length * rowSize * 1.32 + .026 * w, 0) + .05 * w;
+      shadowed(ctx, () => { ctx.fillStyle = '#fffdf6'; ctx.fillRect(-w / 2, -h / 2, w, h); }, 1.4, .5, .2);
+      ctx.fillStyle = '#fffdf6'; ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.fillStyle = C.blueSoft; ctx.fillRect(-w / 2, -h / 2, w, .02 * w);
+      let y = -h / 2 + .02 * w + .06 * w + titleSize;
+      text(ctx, it.title, w / 2 - padX, y, {size: titleSize, weight: 700, family: 'serif', color: C.blueDeep});
+      ctx.strokeStyle = C.line; ctx.lineWidth = .25; ctx.beginPath(); ctx.moveTo(-w / 2 + padX, y + .03 * w); ctx.lineTo(w / 2 - padX, y + .03 * w); ctx.stroke();
+      y += .035 * w + titleSize * .3;
+      rows.forEach(r => {
+        const top = y + .013 * w, bx = w / 2 - padX - boxS;
+        ctx.save(); ctx.strokeStyle = r.done ? C.blue : C.inkSoft; ctx.lineWidth = .3; ctx.fillStyle = r.done ? C.blue : 'rgba(0,0,0,0)';
+        roundRect(ctx, bx, top, boxS, boxS, .6); if (r.done) ctx.fill(); ctx.stroke();
+        if (r.done) { ctx.strokeStyle = C.ivory; ctx.lineWidth = .5; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(bx + boxS * .2, top + boxS * .52); ctx.lineTo(bx + boxS * .42, top + boxS * .78); ctx.lineTo(bx + boxS * .82, top + boxS * .24); ctx.stroke(); }
+        ctx.restore();
+        r.lines.forEach((l, k) => text(ctx, l, hasHebrew(l) ? w / 2 - textPad : -w / 2 + padX, top + boxS * .85 + k * rowSize * 1.32, {size: rowSize, color: r.done ? C.muted : C.ink}));
+        y += r.lines.length * rowSize * 1.32 + .026 * w;
+      });
+      return;
+    }
+    const style = it.kind === 'note' ? 'note' : it.style, plain = style === 'plain', tag = style === 'tag', padX = .07 * w, padY = .06 * w, bar = style === 'note' ? .014 * w : 0;
+    const size = (plain ? .11 : .085) * w, lh = size * 1.4, weight = plain ? 700 : 400;
+    font(ctx, size, {family: 'serif', weight});
+    const lines = String(it.text || '').split('\n').flatMap(par => par.trim() ? wrap(ctx, par, w - 2 * padX - bar) : ['']);
+    const titleH = it.kind === 'note' && it.title ? .058 * w * 1.7 : 0;
+    const h = padY * 2 + titleH + lines.length * lh;
+    if (style === 'note') {
+      shadowed(ctx, () => { ctx.fillStyle = '#fffdf6'; ctx.fillRect(-w / 2, -h / 2, w, h); }, 1.4, .5, .2);
+      ctx.fillStyle = '#fffdf6'; ctx.fillRect(-w / 2, -h / 2, w, h);
+      ctx.fillStyle = C.rose; ctx.fillRect(w / 2 - bar, -h / 2, bar, h);
+    } else if (tag) {
+      ctx.fillStyle = C.sandSoft; roundRect(ctx, -w / 2, -h / 2, w, h, .04 * w); ctx.fill();
+      ctx.save(); ctx.strokeStyle = C.line; ctx.lineWidth = .3; ctx.setLineDash([1.2, 1]); roundRect(ctx, -w / 2 + .6, -h / 2 + .6, w - 1.2, h - 1.2, .04 * w); ctx.stroke(); ctx.restore();
+    }
+    if (titleH) text(ctx, it.title, w / 2 - padX - bar, -h / 2 + padY + .058 * w * 1.1, {size: .058 * w, weight: 700, color: C.roseDeep});
+    const y0 = -h / 2 + padY + titleH + size * .95;
+    lines.forEach((l, k) => text(ctx, l, tag ? 0 : lineX(l, padX + bar), y0 + k * lh, {size, weight, family: 'serif', color: C.ink, align: tag ? 'center' : undefined}));
+  }
+  function drawBoardItem(ctx, it, X0, Y0, imgs, a) {
+    const w = it.w * BOARD_W;
+    ctx.save();
+    ctx.translate(X0 + it.x * BOARD_W, Y0 + it.y * BOARD_H);
+    ctx.rotate(it.r * Math.PI / 180);
+    if (it.flip) ctx.scale(-1, 1);
+    if (it.kind === 'sticker') {
+      if (it.sprite >= 0) sticker(ctx, a.stickers, it.sprite, 0, 0, w, 0);
+      else {
+        const img = imgs.get(it.src);
+        if (img) { const h = w * (img.height / img.width); shadowed(ctx, () => ctx.drawImage(img, -w / 2, -h / 2, w, h), 1.1, .5, .22); }
+      }
+    } else if (it.kind === 'photo') {
+      polaroid(ctx, imgs.get(it.url), -w / 2, -w * .66, w, w * 1.32, 0, it.caption);
+    } else boardCard(ctx, it, w);
+    ctx.restore();
+  }
+  function buildDay(L, day, items, imgs, a, content) {
     const dayTitle = {'שישי': ['בדרך', 'צפונה.'], 'שבת': ['חום', 'בבקתה.'], 'ראשון': ['עוד קצת', 'יחד.']}[day] || [day, ''];
     const latin = {'שישי': 'FRIDAY', 'שבת': 'SATURDAY', 'ראשון': 'SUNDAY'}[day] || 'DAY ' + (content.days.indexOf(day) + 1);
     L.start('MEMORIES · ' + latin, headBlock('THE FAMILY SCRAPBOOK · ' + latin, dayTitle.filter(Boolean)));
-    // the first stickers are stuck into the empty corner beside the title; any extras follow the page
-    const stuck = d.stickers.slice(0, 3), extra = d.stickers.slice(3);
-    stuck.forEach((idx, k) => L.draw(ctx => sticker(ctx, a.stickers, idx, M + 12 + k * 23, 33 + (k % 2) * 4, 22, k % 2 ? 7 : -6)));
-    const photos = d.photos;
-    const pw = 56, ph = 66;
-    if (!photos.length) {
-      L.room(ph + 8);
-      const y = L.page.y;
-      L.draw(ctx => { polaroid(ctx, a.journey, W - M - pw - 6, y + 2, pw, ph, 3, 'מקום לרגע שלכם'); });
-      L.page.y += ph + 10;
-    }
-    for (let i = 0; i < photos.length; i += 2) {
-      L.room(ph + 8);
-      const y = L.page.y;
-      const row = photos.slice(i, i + 2);
-      L.draw(ctx => row.forEach((img, k) => polaroid(ctx, img, W - M - pw - k * (pw + 8) - 2, y + 2 + (k ? 3 : 0), pw, ph, k ? -2.4 : 2.2 + (i % 4) * .3, day)));
-      L.page.y += ph + 9;
-    }
-    if (d.notes.length) {
-      L.room(18);
-      const y = L.page.y;
-      L.draw(ctx => text(ctx, 'מהדרך, במילים שלנו', W - M, y, {size: 5, weight: 700, family: 'serif', color: C.blueDeep}));
-      L.page.y += 8;
-    }
-    d.notes.forEach(n => {
-      font(scratch, 3.9); scratch.direction = 'rtl';
-      const lines = wrap(scratch, n.text, CW - 8), h = lines.length * 5.3 + 10;
-      L.room(h + 3);
-      const pg = L.page, y = pg.y;
-      pg.draws.push(ctx => {
-        ctx.save(); ctx.translate(M + CW / 2, y + h / 2); ctx.rotate((rnd(n.text.length) - .5) * 1.6 * Math.PI / 180);
-        shadowed(ctx, () => { ctx.fillStyle = '#fffdf6'; ctx.fillRect(-CW / 2, -h / 2, CW, h); }, 1.4, .5, .16);
-        ctx.fillStyle = '#fffdf6'; ctx.fillRect(-CW / 2, -h / 2, CW, h);
-        ctx.fillStyle = C.rose; ctx.fillRect(CW / 2 - .9, -h / 2, .9, h);
-        ctx.restore();
-        text(ctx, n.type, W - M - 5, y + 5, {size: 2.8, family: 'sans', color: C.roseDeep, weight: 700});
-        lines.forEach((l, k) => text(ctx, l, W - M - 5, y + 10.2 + k * 5.3, {size: 3.9, color: C.ink}));
-      });
-      pg.y += h + 3.5;
+    const p = L.page, X0 = (W - BOARD_W) / 2, Y0 = p.y - 1;
+    p.draws.push(ctx => {
+      shadowed(ctx, () => { ctx.fillStyle = '#fbf6e8'; ctx.fillRect(X0, Y0, BOARD_W, BOARD_H); }, 2.2, .9, .22);
+      ctx.fillStyle = '#fbf6e8'; ctx.fillRect(X0, Y0, BOARD_W, BOARD_H);
+      if (a.grain) { ctx.save(); ctx.beginPath(); ctx.rect(X0, Y0, BOARD_W, BOARD_H); ctx.clip(); ctx.globalAlpha = .35; for (let y = Y0; y < Y0 + BOARD_H; y += 12) for (let x = X0; x < X0 + BOARD_W; x += 12) ctx.drawImage(a.grain, x, y, 12, 12); ctx.restore(); }
+      ctx.strokeStyle = C.line; ctx.lineWidth = .3; ctx.strokeRect(X0 + 1.6, Y0 + 1.6, BOARD_W - 3.2, BOARD_H - 3.2);
+      tape(ctx, X0 + 18, Y0 - .4, 20, 6, -5, C.sand); tape(ctx, X0 + BOARD_W - 18, Y0 + BOARD_H + .4, 20, 6, -5, C.blueSoft);
+      ctx.save(); ctx.beginPath(); ctx.rect(X0, Y0, BOARD_W, BOARD_H); ctx.clip();
+      if (!items.length) text(ctx, 'העמוד מחכה לרגעים שלכם.', X0 + BOARD_W / 2, Y0 + BOARD_H / 2, {size: 4.6, family: 'serif', weight: 700, color: C.muted, align: 'center'});
+      items.forEach(it => drawBoardItem(ctx, it, X0, Y0, imgs, a));
+      ctx.restore();
     });
-    if (extra.length) {
-      L.room(30);
-      const y = L.page.y + 2;
-      extra.forEach((idx, k) => L.draw(ctx => sticker(ctx, a.stickers, idx, W - M - 13 - k * 26, y + 12, 24, (k % 2 ? 6 : -5))));
-      L.page.y += 28;
-    }
   }
 
   const spare = [
@@ -579,10 +607,11 @@
       try { await Promise.all([document.fonts.load('400 16px "DT Sans"', 'אבג'), document.fonts.load('700 16px "DT Sans"', 'אבג'), document.fonts.load('700 16px "DT Serif"', 'אבג')]); } catch { /* the fallback fonts still read fine */ }
     }
     const [journey, kitchen, stickers, grain] = await Promise.all([safeImage(content.assets.journey), safeImage(content.assets.kitchen), safeImage(content.assets.stickers), safeImage(content.assets.grain)]);
-    const photoImages = {};
-    for (const d of content.days) {
-      photoImages[d] = [];
-      for (const p of content.photos[d] || []) { stop(); const img = await smallPhoto(p.url); if (img) photoImages[d].push(img); }
+    const boardImages = new Map();
+    for (const d of content.days) for (const it of content.boards[d] || []) {
+      stop();
+      if (it.kind === 'sticker' && it.src && !boardImages.has(it.src)) boardImages.set(it.src, await safeImage(it.src));
+      else if (it.kind === 'photo' && !boardImages.has(it.url)) boardImages.set(it.url, await smallPhoto(it.url));
     }
     const assets = {journey, kitchen, stickers, grain};
     stop();
@@ -604,7 +633,7 @@
     mark('recipes'); buildCookbookCover(L, content);
     content.recipes.forEach((r, i) => buildRecipe(L, r, i));
     mark('album');
-    content.days.forEach(day => buildDay(L, day, {photos: photoImages[day] || [], notes: content.notes.filter(n => n.day === day), stickers: content.stickers[day] || []}, assets, content));
+    content.days.forEach(day => buildDay(L, day, content.boards[day] || [], boardImages, assets, content));
     for (let n = 0; (L.pages.length + 1) % 4; n++) buildNotesPage(L, assets, n);
     buildBack(L, assets);
 
