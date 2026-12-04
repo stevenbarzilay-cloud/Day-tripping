@@ -3,10 +3,14 @@ package app.daytripping.book;
 import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.GeolocationPermissions;
@@ -21,10 +25,14 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
+import java.io.IOException;
+import java.io.InputStream;
+
 /** The Daytripping book in a full-screen WebView. All the book's behaviour lives in the web app (assets/www). */
 public class MainActivity extends Activity {
     private static final int REQUEST_FILES = 11;
     private static final int REQUEST_LOCATION = 12;
+    private static final int REQUEST_CAMERA = 13;
     private static final int PAPER = 0xFFECE3D0;
 
     private FrameLayout frame;
@@ -32,6 +40,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private GeolocationPermissions.Callback geoCallback;
     private String geoOrigin;
+    private Uri cameraUri;   // the picture being taken (kept hidden by MediaStore until the camera finishes)
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -117,6 +126,8 @@ public class MainActivity extends Activity {
         public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             if (fileCallback != null) fileCallback.onReceiveValue(null);
             fileCallback = callback;
+            // <input capture> means "take a picture now": open the camera app; if that is impossible fall back to the picker
+            if (params.isCaptureEnabled() && startCamera()) return true;
             try {
                 startActivityForResult(params.createIntent(), REQUEST_FILES);
                 return true;
@@ -126,6 +137,52 @@ public class MainActivity extends Activity {
                 callback.onReceiveValue(null);
                 return true;
             }
+        }
+    }
+
+    /** Opens the camera app; the photo is written to Pictures/Daytripping (no permission needed on Android 10+). */
+    private boolean startCamera() {
+        try {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, "daytripping-" + System.currentTimeMillis() + ".jpg");
+            values.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Daytripping");
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) return false;
+            cameraUri = uri;
+            Intent shot = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            shot.putExtra(MediaStore.EXTRA_OUTPUT, uri);
+            shot.setClipData(ClipData.newRawUri("", uri));
+            shot.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(shot, REQUEST_CAMERA);
+            return true;
+        } catch (Exception noCamera) {
+            discardCameraPicture();
+            return false;
+        }
+    }
+
+    private void discardCameraPicture() {
+        if (cameraUri == null) return;
+        try { getContentResolver().delete(cameraUri, null, null); } catch (Exception ignore) { /* nothing left to remove */ }
+        cameraUri = null;
+    }
+
+    /** True when the camera really wrote a picture; it is then released from MediaStore's hidden state. */
+    private boolean keepCameraPicture(Uri uri) {
+        InputStream in = null;
+        try {
+            in = getContentResolver().openInputStream(uri);
+            if (in == null || in.read() < 0) return false;
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            getContentResolver().update(uri, done, null, null);
+            return true;
+        } catch (Exception unreadable) {
+            return false;
+        } finally {
+            if (in != null) { try { in.close(); } catch (IOException ignore) { /* closed anyway */ } }
         }
     }
 
@@ -146,6 +203,18 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_CAMERA) {
+            Uri taken = cameraUri;
+            Uri[] result = null;
+            if (resultCode == Activity.RESULT_OK && taken != null && keepCameraPicture(taken)) {
+                result = new Uri[] { taken };
+                cameraUri = null;
+            } else {
+                discardCameraPicture();
+            }
+            if (fileCallback != null) { fileCallback.onReceiveValue(result); fileCallback = null; }
+            return;
+        }
         if (requestCode != REQUEST_FILES) {
             super.onActivityResult(requestCode, resultCode, data);
             return;
@@ -183,6 +252,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (fileCallback != null) { fileCallback.onReceiveValue(null); fileCallback = null; }
+        discardCameraPicture();
         frame.removeView(web);
         web.destroy();
         super.onDestroy();

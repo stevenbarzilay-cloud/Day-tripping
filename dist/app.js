@@ -339,6 +339,7 @@
       `<h2>התמונות שלכם.<br>הספר שלכם.</h2><p class="dt-lede">הוסיפו תמונות מהטלפון, והן ייכנסו לפרק המתאים באלבום.</p>
        <div class="dt-page-content"><label class="dt-field"><span>מאיזה יום התמונות?</span>${selectDays(state.albumDay, 'id="dt-upload-day"')}</label>
          <label class="dt-upload"><span class="dt-upload-symbol">+</span><strong>בחירת תמונות מהמכשיר</strong><span class="dt-small">JPG, PNG או WebP · עד 20MB לתמונה</span><input type="file" accept="image/jpeg,image/png,image/webp" multiple id="dt-photo-input"></label>
+         <label class="dt-upload dt-camera"><strong><span aria-hidden="true">◉ </span>צילום עכשיו</strong><span class="dt-small">פותח את המצלמה, והתמונה נכנסת ישר לספר</span><input type="file" accept="image/*" capture="environment" id="dt-camera-input"></label>
          <p class="dt-small" id="dt-photo-status">התמונות נשמרות בדפדפן הזה, אם האחסון המקומי זמין. אין חיבור לחשבון Google Photos.</p>
          <div class="dt-controls">${button('לכל התמונות', 'goto:15', 'secondary')}</div><div class="dt-line"></div>
          <span class="dt-eyebrow">EVERY FRAME, A LITTLE STORY</span><p class="dt-hand-note">גם התמונה הלא מושלמת<br>יכולה להיות האהובה ביותר.</p></div>`, '', 'PHOTO INBOX');
@@ -1402,7 +1403,7 @@
     else if (t.hasAttribute('data-album-day')) { state.albumDay = t.value; boardSel = null; save(); refresh(); repaintPickers(); }
     else if (t.hasAttribute('data-list-pick')) { const rows = root.querySelector('[data-list-rows]'); if (rows) rows.innerHTML = pickRows(t.value, null); }
     else if (t.hasAttribute('data-quiet')) { state.quiet = t.checked; save(); announce(state.quiet || reduced.matches ? 'הדפים יתחלפו בלי תנועה' : 'הדפדוף התלת־ממדי פעיל'); }
-    else if (t.id === 'dt-photo-input') { importPhotos([...t.files], root.querySelector('#dt-upload-day').value); }
+    else if (t.id === 'dt-photo-input' || t.id === 'dt-camera-input') { importPhotos([...t.files], root.querySelector('#dt-upload-day').value); }
     else if (t.closest('#dt-note-form')) captureDraft();
   });
   root.addEventListener('input', e => { if (e.target.closest('#dt-note-form')) captureDraft(); else if (e.target.hasAttribute('data-search-input')) search.q = e.target.value; });

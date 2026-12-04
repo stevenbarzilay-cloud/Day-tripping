@@ -26,7 +26,7 @@ Copy the APK to the phone and open it; allow "install unknown apps" for the app 
 
 - serves `dist/` from the APK at `https://appassets.androidplatform.net/` (`AssetServer`)
 - saves the generated PDF to Downloads (`AppBridge`, exposed as `window.DaytrippingApp`)
-- photo picker (`onShowFileChooser`), location permission prompt, back button, restart on a renderer crash
+- photo picker and camera (`onShowFileChooser`; a `capture` input opens the camera app), location permission prompt, back button, restart on a renderer crash
 - opens external links in the phone's browser
 
 ## Layout

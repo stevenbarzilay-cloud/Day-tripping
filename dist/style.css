@@ -343,6 +343,8 @@ a{color:inherit}
 .dt-upload{display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px dashed #9aa0a6;background:#ece8dc;min-height:150px;text-align:center;padding:20px;cursor:pointer;gap:10px;margin:18px 0 14px;font-size:16px;position:relative}
 .dt-upload input{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
 .dt-upload:focus-within{outline:3px solid var(--dt-focus);outline-offset:3px}
+.dt-camera{display:none;min-height:0;margin-top:0;padding:14px 20px;gap:4px;border-style:solid;background:#f3efe4}
+@media (pointer:coarse){.dt-camera{display:flex}}
 .dt-upload .dt-upload-symbol{font:48px/.8 Georgia;color:var(--dt-blue)}
 .dt-photo-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:11px;margin:16px 0}
 .dt-photo-grid figure{margin:0;padding:5px;background:#fffaf0;border:1px solid var(--dt-line)}
