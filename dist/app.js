@@ -1,5 +1,6 @@
-/* Daytripping / Book edition 6
-   The whole app is the book. Browser-local data, no remote services.
+/* Daytripping / Book edition 7
+   The whole app is the book. Data stays in the browser. The map, route, place search and nearby
+   suggestions use free OpenStreetMap services (geo.js / map.js) and degrade honestly when offline.
    Structure: state → page renderers → turning (buttons, bookmarks, keys, swipe) → dialogs/photos → events. */
 (() => {
   'use strict';
@@ -32,10 +33,10 @@
       grocery:makeItems(['חלב','סקוויזים','פסטה','פטריות','שמנת','שום','חמאה','גבינה קשה צמחונית','לחם','אבוקדו','עגבניות','מלפפון','קמח','ביצים','אבקת אפייה','קקאו','שוקולד'])
     },
     stops:[
-      {name:'יוצאים מגבעתיים', note:'מים, מעילים וכל הדברים של הבוקר'},
-      {name:'אצל איציק', note:'משאירים את הכלבה בידיים טובות'},
-      {name:'חומוס ברמת ישי', note:'עוצרים לארוחת צהריים'},
-      {name:'הצימר בקלע אלון', note:'פורקים, מכינים קפה ומתחילים לנוח'}
+      {id:uid(), name:'יוצאים מגבעתיים', note:'מים, מעילים וכל הדברים של הבוקר', lat:32.0714, lon:34.8100},
+      {id:uid(), name:'אצל איציק', note:'משאירים את הכלבה בידיים טובות'},   // a private address: the family marks it on the map themselves
+      {id:uid(), name:'חומוס ברמת ישי', note:'עוצרים לארוחת צהריים', lat:32.7040, lon:35.1690},
+      {id:uid(), name:'הצימר בקלע אלון', note:'פורקים, מכינים קפה ומתחילים לנוח', lat:33.1319, lon:35.6864}
     ],
     stage:0, prefs:{pharmacy:true, grocery:true, play:true, breaks:false}, detour:10,
     notes:[], draft:{text:'', day:'שישי', type:'רגע קטן'}, albumDay:'שישי',
@@ -48,6 +49,14 @@
     if (saved && saved.version === 5 && saved.lists && saved.stops?.length && Array.isArray(saved.notes)) {
       state = {...fresh, ...saved, lists:{...fresh.lists, ...saved.lists}, prefs:{...fresh.prefs, ...saved.prefs},
         draft:{...fresh.draft, ...saved.draft}, stickers:{...fresh.stickers, ...saved.stickers}, servings:{...fresh.servings, ...saved.servings}};
+      // Older saves had no ids or coordinates: give the well-known sample stops their places, leave the rest to be marked on the map.
+      const known = Object.fromEntries(fresh.stops.filter(x => Number.isFinite(x.lat)).map(x => [x.name, x]));
+      state.stops = state.stops.map(x => {
+        const out = {id:x.id || uid(), name:String(x.name || 'תחנה'), note:String(x.note || '')};
+        if (Number.isFinite(x.lat) && Number.isFinite(x.lon)) { out.lat = x.lat; out.lon = x.lon; }
+        else if (known[x.name]) { out.lat = known[x.name].lat; out.lon = known[x.name].lon; }
+        return out;
+      });
       state.stage = Math.min(Math.max(0, Number(state.stage) || 0), state.stops.length - 1);
     }
   } catch { storageAvailable = false; }
@@ -155,27 +164,113 @@
        <div class="dt-recipe-foot">${button('מצרכים לקניות', 'recipebuy:' + index)}${button(index < 3 ? 'המתכון הבא' : 'לתוכן המתכונים', 'goto:' + (index < 3 ? n + 1 : 11), 'secondary')}</div>`,
       '', 'RECIPE ' + (index + 1));
   }
+  /* A map is an empty frame in the markup; mountMaps() brings it to life once the page is on screen.
+     While a page turns in, the frame holds the last picture of that map so the sheet is never blank. */
+  function mapSlot(key, cls) {
+    let url = '';
+    if (window.DaytrippingMap) {
+      url = DaytrippingMap.still(key);
+      if (!url && currentSpread) {
+        const probe = document.createElement('div');
+        probe.className = 'dt-map ' + cls; probe.style.visibility = 'hidden';
+        const host = currentSpread.querySelector('.dt-page-inner');
+        if (host) {
+          host.appendChild(probe);
+          const r = probe.getBoundingClientRect();
+          host.removeChild(probe);
+          if (r.width > 40 && r.height > 40) url = DaytrippingMap.renderStill(key, mapData(key), r.width, r.height);
+        }
+      }
+    }
+    return `<div class="dt-map ${cls}" data-map="${key}">${url ? `<img class="dt-map-still" src="${url}" alt="">` : ''}</div>`;
+  }
+  const usIcon = '<svg class="dt-us-icon" viewBox="-17 -17 34 26" role="img" aria-label="אנחנו"><path d="M7 -7V-15" stroke="#33363f" stroke-width="1.2"/><path d="M7 -15L14.5 -12.8L7 -10.4Z" fill="#86484a"/><rect x="-15" y="-8" width="30" height="15" rx="5" fill="#3a4d66"/><path d="M-15 0V-3a5 5 0 0 1 5-5H10a5 5 0 0 1 5 5V0Z" fill="#fbf6e8"/><rect x="-15" y="1.4" width="30" height="1.6" fill="#86484a"/><rect x="-15" y="-8" width="30" height="15" rx="5" fill="none" stroke="#33363f" stroke-width="1.2"/><g fill="#8fa5b9" stroke="#33363f" stroke-width="1"><rect x="-12" y="-6.3" width="5.2" height="4.6" rx="1"/><rect x="-5.6" y="-6.3" width="5.2" height="4.6" rx="1"/><rect x="1" y="-6.3" width="5.2" height="4.6" rx="1"/><rect x="7.6" y="-6.3" width="5.2" height="4.6" rx="1"/></g><circle cx="-8.5" cy="7.2" r="3.6" fill="#33363f"/><circle cx="-8.5" cy="7.2" r="1.3" fill="#fbf6e8"/><circle cx="8.5" cy="7.2" r="3.6" fill="#33363f"/><circle cx="8.5" cy="7.2" r="1.3" fill="#fbf6e8"/></svg>';
+  const icons = {
+    up:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg>',
+    down:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10l6 6 6-6"/></svg>',
+    edit:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4L16 5l3 3L9 18z"/></svg>',
+    locate:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg>'
+  };
+  const catIcon = {pharmacy:'+', grocery:'◌', play:'★', breaks:'☕', search:'⌕'};
+
+  function stopRow(s, i, selected) {
+    const here = i === state.stage;
+    const bits = [here ? 'אנחנו כאן' : i < state.stage ? 'כבר עברנו' : '', Geo.placed(s) ? '' : 'עוד לא סומנה במפה', s.note].filter(Boolean).map(esc).join(' · ');
+    return `<li class="dt-stop ${here ? 'active' : ''} ${selected === s.id ? 'selected' : ''} ${Geo.placed(s) ? '' : 'unplaced'}" data-stop="${s.id}">
+      <button type="button" class="dt-stop-main" data-action="stop:${s.id}"><span class="dt-route-n">${String(i + 1).padStart(2, '0')}</span><span class="dt-stop-text"><strong>${here ? usIcon : ''}${esc(s.name)}</strong><span class="dt-small">${bits}</span></span></button>
+      <span class="dt-stop-tools" ${selected === s.id ? '' : 'hidden'}>
+        <button type="button" data-action="stopedit:${s.id}" aria-label="עריכת התחנה: ${esc(s.name)}">${icons.edit}עריכה</button>
+        <button type="button" data-action="stopup:${s.id}" aria-label="להקדים: ${esc(s.name)}" ${i === 0 ? 'disabled' : ''}>${icons.up}הקדמה</button>
+        <button type="button" data-action="stopdown:${s.id}" aria-label="לדחות: ${esc(s.name)}" ${i === state.stops.length - 1 ? 'disabled' : ''}>${icons.down}דחייה</button>
+      </span>
+      <div class="dt-leg" data-leg="${s.id}">${legText(s.id)}</div>
+    </li>`;
+  }
+  function searchBlock() {
+    const r = search;
+    return `<form class="dt-inline-form dt-search" data-form="search" role="search"><input type="search" name="text" value="${esc(r.q)}" placeholder="חיפוש יעד: עיר, מקום או כתובת" aria-label="חיפוש יעד להוספה למסלול" maxlength="150" required data-search-input><button class="dt-button secondary" type="submit" ${r.status === 'busy' ? 'disabled' : ''}>חיפוש</button></form>
+      ${r.status === 'busy' ? '<p class="dt-small" role="status">מחפשים…</p>' : ''}
+      ${r.status === 'error' ? '<p class="dt-small dt-warn">לא הצלחנו להתחבר לשירות החיפוש. אפשר לסמן את המקום ישירות במפה.</p>' : ''}
+      ${r.status === 'done' && !r.results.length ? '<p class="dt-small">לא נמצאו תוצאות. נסו שם אחר, או סמנו את המקום במפה.</p>' : ''}
+      ${r.results.map((x, i) => `<div class="dt-result ${selectedId === 'r' + i ? 'selected' : ''}" data-result="r${i}"><div class="dt-result-text"><strong>${esc(x.name)}</strong><div class="dt-small">${esc(x.detail.slice(0, 100))}</div></div><div class="dt-result-tools"><button type="button" data-action="resultshow:${i}">במפה</button><button type="button" data-action="resultadd:${i}">הוספה</button></div></div>`).join('')}`;
+  }
   function routePage(n) {
-    return wrap(n, eyebrow('FROM HOME TO SOMEWHERE GOOD') +
-      `<h2>כל עצירה<br>היא חלק מהסיפור.</h2><span class="dt-simulation-label">מסלול להדגמה · ללא מיקום חי</span>
-       <div class="dt-page-content">${state.stops.map((stop, i) => `<div class="dt-route-stop ${state.stage === i ? 'active' : ''}"><span class="dt-route-n">${String(i + 1).padStart(2, '0')}</span><div><strong>${esc(stop.name)}</strong><div class="dt-small">${i < state.stage ? 'כבר עברנו · ' : i === state.stage ? 'כאן בהדגמה · ' : ''}${esc(stop.note)}</div></div></div>`).join('')}
-         <form class="dt-inline-form" data-form="stop"><input name="text" type="text" placeholder="עוד עצירה בדרך…" aria-label="שם התחנה" required maxlength="150"><button class="dt-button secondary" type="submit">הוספה</button></form></div>
-       <div class="dt-controls">${button(state.stage === state.stops.length - 1 ? 'חזרה לתחילת ההדגמה' : 'התקדמות במסלול', 'advance')}${button('הצעות בדרך', 'goto:5', 'secondary')}</div>`, '', 'THE ROUTE');
+    return wrap(n, `<div class="dt-route-head">${eyebrow('FROM HOME TO SOMEWHERE GOOD')}<h2>כל עצירה<br>היא חלק מהסיפור.</h2></div>
+       ${printMode ? '' : mapSlot('route', 'dt-map-route')}
+       <div class="dt-page-content"><p class="dt-route-summary" data-route-summary>${routeSummaryHTML()}</p><p class="dt-small dt-hint">נגעו בתחנה כדי לערוך אותה, להזיז או להסיר. בתחנה שנבחרה אפשר גם לגרור את הסימון במפה.</p><ol class="dt-stops">${state.stops.map((s, i) => stopRow(s, i, selectedId)).join('')}</ol>
+         <div class="dt-addstop"><h3>להוסיף יעד</h3>${searchBlock()}
+           <div class="dt-controls"><button type="button" class="dt-button secondary" data-action="addplace">סימון במפה</button><button type="button" class="dt-button secondary" data-action="locate" aria-pressed="${!!live}">${live ? 'הפסקת מעקב מיקום' : 'המיקום שלנו עכשיו'}</button></div>
+           <p class="dt-small">המיקום נשאר במכשיר, ורק כשמבקשים אותו. שירותי המפה והחיפוש הם של OpenStreetMap.</p></div></div>
+       <div class="dt-controls">${button(state.stage === state.stops.length - 1 ? 'חזרה לתחילת המסלול' : 'הגענו לתחנה הבאה', 'advance')}${button('הצעות בדרך', 'goto:5', 'secondary')}</div>`, 'dt-route-page', 'THE ROUTE');
+  }
+
+  /* What the "we are here" card says: the stop we are at, what comes next, and what the lists still hold. */
+  function adviceCard() {
+    const cur = state.stops[state.stage], next = state.stops[state.stage + 1];
+    const missing = k => state.lists[k].filter(x => !x.done);
+    const lines = [];
+    let title = state.stage === 0 ? 'לפני שהדרך מתחילה.' : state.stage === state.stops.length - 1 ? 'הגענו. אפשר להאט.' : 'ממשיכים בנחת.';
+    lines.push(`<b>אנחנו:</b> ${usIcon} ${esc(cur.name)}`);
+    if (next) {
+      const leg = legFor(state.stage);
+      lines.push(`<b>הבאה:</b> ${esc(next.name)}${leg ? ` · ${leg}` : ''}`);
+    } else lines.push('המסלול הסתיים. פותחים מתכון, מוזגים משהו חם ושומרים רגע אחד מהיום.');
+    if (state.prefs.pharmacy && missing('pharmacy').length) lines.push('עדיין חסר מבית המרקחת: ' + esc(missing('pharmacy').map(x => x.text).join(', ')) + '.');
+    if (state.prefs.grocery && missing('grocery').length) lines.push(`ברשימת הסופר נשארו ${missing('grocery').length} פריטים.`);
+    return `<div class="dt-alert-card"><strong>${title}</strong>${lines.map(l => `<p>${l}</p>`).join('')}</div>`;
+  }
+  function suggestBlock() {
+    const sg = suggest, cats = Object.keys(Geo.CATEGORIES).filter(k => state.prefs[k]);
+    const stale = sg.status === 'done' && sg.sig !== suggestSig();
+    let body = '';
+    if (sg.status === 'busy') body = '<p class="dt-small" role="status">מחפשים לאורך המסלול…</p>';
+    else if (sg.status === 'error') body = '<p class="dt-small dt-warn">לא הצלחנו להתחבר לשירות המקומות כרגע. אפשר לנסות שוב בעוד רגע.</p>';
+    else if (sg.status === 'done') {
+      body = (stale ? '<p class="dt-small dt-warn">ההעדפות השתנו מאז החיפוש. לחצו על החיפוש כדי לרענן.</p>' : '') +
+        (sg.items.length ? cats.map(c => {
+          const list = sg.items.filter(x => x.cat === c);
+          return list.length ? `<h3>${Geo.CATEGORIES[c].label}</h3>${list.map(suggestCard).join('')}` : '';
+        }).join('') : '<p class="dt-small">לא נמצאו מקומות מתאימים בטווח הזה. אפשר להגדיל את הסטייה או לבחור עוד סוגים.</p>') +
+        '<p class="dt-small">המקומות באים ממפת OpenStreetMap הפתוחה. לא נבדקו שעות פתיחה, זמינות או איכות, וזמן הסטייה הוא הערכה גסה.</p>';
+    }
+    return `<div class="dt-controls"><button type="button" class="dt-button" data-action="suggest" ${sg.status === 'busy' || !cats.length ? 'disabled' : ''}>חיפוש הצעות לאורך המסלול</button></div>${body}`;
+  }
+  function suggestCard(x) {
+    const mins = Math.max(1, Math.ceil(2 * x.off / 11.1 / 60));
+    return `<article class="dt-suggest ${selectedId === x.id ? 'selected' : ''} ${x.added ? 'added' : ''}" data-suggest="${esc(x.id)}">
+      <span class="dt-suggest-icon" data-cat="${x.cat}" aria-hidden="true">${catIcon[x.cat] || '•'}</span>
+      <div class="dt-suggest-text"><strong>${esc(x.name)}</strong><div class="dt-small">${esc(x.kind)} · ${Geo.km(x.off)} מהמסלול · בערך ${mins} דק׳ סטייה</div></div>
+      <div class="dt-result-tools"><button type="button" data-action="suggestshow:${esc(x.id)}">במפה</button><button type="button" data-action="suggestadd:${esc(x.id)}" ${x.added ? 'disabled' : ''}>${x.added ? 'נוסף ✓' : 'הוספה'}</button></div>
+    </article>`;
   }
   function alertsPage(n) {
-    const missing = k => state.lists[k].filter(x => !x.done);
-    let title = 'לפני שהדרך מתחילה.', message = 'בדקו את רשימת הבוקר. ההדגמה תציע עצירות לפי התחנה הפעילה והפריטים שעדיין חסרים.';
-    if (state.stage === 1 && state.prefs.pharmacy && missing('pharmacy').length) { title = 'בית מרקחת על הדרך.'; message = 'בהדגמה זו יש הזדמנות לעצירה קצרה. עדיין חסר: ' + missing('pharmacy').map(x => x.text).join(', ') + '.'; }
-    else if (state.stage === 2 && state.prefs.grocery && missing('grocery').length) { title = 'משלימים קניות לפני הבקתה.'; message = 'ברשימת הסופר נשארו ' + missing('grocery').length + ' פריטים. במוצר המחובר כאן יופיע עסק מאומת והזמן שהוא מוסיף לדרך.'; }
-    else if (state.stage === 2 && state.prefs.play) { title = 'עוד רגע בשביל רות.'; message = 'פעילות מקורה קצרה יכולה להתאים לעצירה. זו דוגמת המלצה; לא נבדקו עסקים, שעות פתיחה או מרחק.'; }
-    else if (state.stage === state.stops.length - 1) { title = 'הגענו. אפשר להאט.'; message = 'המסלול הסתיים. פותחים מתכון, מוזגים משהו חם ושומרים רגע אחד מהיום.'; }
-    else if (state.stage > 0) { title = 'ממשיכים בנחת.'; message = 'אין תזכורת קניות פעילה בהתאם להעדפות ולרשימות כרגע.'; }
-    return wrap(n, eyebrow('GOOD TIMING / LITTLE DETOURS') +
-      `<h2>כשזה מתאים<br>לדרך שלנו.</h2><span class="dt-simulation-label">התרעות מדומות בלבד</span>
-       <div class="dt-page-content"><div class="dt-alert-card"><strong>${title}</strong><p>${esc(message)}</p></div>${button('לרשימת הקניות', 'goto:3', 'secondary')}
-         <h3>מה לחפש בדרך?</h3>${[['pharmacy','בתי מרקחת'],['grocery','סופרים'],['play','פעילות מקורה לרות'],['breaks','עצירת התרעננות']].map(([k, l]) => `<label class="dt-preference"><input type="checkbox" data-pref="${k}" ${state.prefs[k] ? 'checked' : ''}>${l}</label>`).join('')}
+    return wrap(n, `<div class="dt-route-head">${eyebrow('GOOD TIMING / LITTLE DETOURS')}<h2>כשזה מתאים<br>לדרך שלנו.</h2></div>
+       ${printMode ? '' : mapSlot('suggest', 'dt-map-suggest')}
+       <div class="dt-page-content">${adviceCard()}
+         <h3>מה לחפש בדרך?</h3>${[['pharmacy','בתי מרקחת'],['grocery','סופרים'],['play','פעילות מקורה לרות'],['breaks','קפה ופינוק']].map(([k, l]) => `<label class="dt-preference"><input type="checkbox" data-pref="${k}" ${state.prefs[k] ? 'checked' : ''}>${l}</label>`).join('')}
          <label class="dt-field"><span>סטייה רצויה · <b>${state.detour} דקות</b></span><input type="range" min="5" max="30" step="5" value="${state.detour}" data-detour aria-label="סטייה רצויה בדקות"></label>
-         <p class="dt-small">ההעדפה נשמרת; חישוב מסלול וחיפוש עסקים יתווספו בחיבור לשירותי מפות.</p></div>`, '', 'ON THE WAY');
+         ${suggestBlock()}
+         ${button('לרשימת הקניות', 'goto:3', 'secondary')}</div>`, 'dt-route-page', 'ON THE WAY');
   }
   function notesPage(n) {
     return wrap(n, eyebrow('THE LITTLE THINGS') +
@@ -292,7 +387,7 @@
     const b = spreadBase(cursor), ch = chapters[chapterOf(cursor)].name;
     $('dt-pagestatus').textContent = ch + ' · ' + (single ? `עמוד ${b + 1} מתוך ${PAGE_COUNT}` : `עמודים ${b + 1}–${b + 2} מתוך ${PAGE_COUNT}`);
   }
-  function commitSpread(el) { $('dt-stage').replaceChildren(el); currentSpread = el; updateChrome(); }
+  function commitSpread(el) { $('dt-stage').replaceChildren(el); currentSpread = el; updateChrome(); mountMaps(); }
   const captureDraft = () => {
     const f = root.querySelector('#dt-note-form');
     if (f) { state.draft = {text:f.elements.text.value, day:f.elements.day.value, type:f.elements.type.value}; save(); }
@@ -392,7 +487,7 @@
 
     stage.addEventListener('pointerdown', e => {
       if (busy || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      if (e.target.closest('textarea,select,input:not([type=checkbox])')) return;   // a checkbox has no horizontal meaning, so swiping may start on it
+      if (e.target.closest('textarea,select,input:not([type=checkbox]),.dt-map')) return;   // a checkbox has no horizontal meaning; the map keeps its own touches
       if (e.pointerType !== 'touch') {                   // mouse and pen: only from the paper edge, never from a control
         const r = stage.getBoundingClientRect(), x = e.clientX - r.left;
         if ((x > 56 && x < r.width - 56) || e.target.closest('button,a,label,img,.dt-photo-grid')) return;
@@ -434,7 +529,7 @@
     const overlay = $('dt-overlay');
     overlay.innerHTML = `<section class="dt-dialog" role="dialog" aria-modal="true">${markup}</section>`;
     overlay.hidden = false;
-    overlay.querySelector('button')?.focus();
+    (overlay.querySelector('input[name],textarea,select') || overlay.querySelector('button'))?.focus();
   }
   function closeDialog() {
     const overlay = $('dt-overlay');
@@ -442,6 +537,308 @@
     const back = dialogReturn?.isConnected ? dialogReturn : bookmarkNav.querySelector('[aria-current=page]');
     back?.focus({preventScroll:true});
     dialogReturn = null;
+  }
+
+  /* ───────────── Route, map and places along the way ───────────── */
+  const Geo = window.DaytrippingGeo, MapKit = window.DaytrippingMap;
+  const ROUTE_CACHE = 'daytripping-route-v1';
+  let routeState = {sig:'', status:'none', data:null}, routeTimer = 0, routeCtl = null;
+  let selectedId = null, placing = null, live = null, liveWatch = null;
+  let search = {q:'', status:'idle', results:[]}, searchCtl = null;
+  let suggest = {status:'idle', items:[], sig:''}, suggestCtl = null;
+
+  const placedStops = () => state.stops.filter(Geo.placed);
+  const routeSig = () => placedStops().map(s => s.lat.toFixed(5) + ',' + s.lon.toFixed(5)).join('|');
+  const suggestSig = () => Object.keys(Geo.CATEGORIES).filter(k => state.prefs[k]).join(',') + '#' + state.detour;
+  const stopStateOf = i => i < state.stage ? 'past' : i === state.stage ? 'here' : 'next';
+  const onRoutePages = () => cursor === 4 || cursor === 5 || (!single && (spreadBase(cursor) === 4));
+  /* Re-render the visible pages after something asynchronous finished (never mid-turn). */
+  function rerender() {
+    if (busy) { layoutDirty = true; return; }
+    if (onRoutePages()) refresh();
+  }
+  const mapInstances = () => ['route', 'suggest'].map(k => MapKit && MapKit.instance(k)).filter(m => m && m.el.isConnected);
+  const invalidateMaps = () => mapInstances().forEach(m => m.invalidate());
+
+  /* ── the data the maps draw ── */
+  function mapData(key) {
+    const route = routeState.data, pts = placedStops();
+    const shown = route || (pts.length > 1 ? Geo.straightRoute(pts) : null);
+    let passedIdx = null;
+    const here = state.stops[state.stage];
+    if (shown && Geo.placed(here)) { const j = pts.indexOf(here); if (j > 0 && shown.waypoints) passedIdx = shown.waypoints[j]; }
+    return {
+      stops: state.stops.map((x, i) => ({id:x.id, n:i + 1, name:x.name, lat:x.lat, lon:x.lon, state:stopStateOf(i)})),
+      path: shown ? shown.path : null,
+      approx: !!(shown && shown.approx) || routeState.status === 'loading',
+      passedIdx,
+      suggestions: [...suggest.items.map(x => ({id:x.id, lat:x.lat, lon:x.lon, cat:x.cat, name:x.name, added:x.added})),
+        ...search.results.map((x, i) => ({id:'r' + i, lat:x.lat, lon:x.lon, cat:'search', name:x.name}))],
+      selectedId,
+      us: live ? {lat:live.lat, lon:live.lon, accuracy:live.accuracy, live:true} : null,
+      placing: key === 'route' && placing ? {label: placing.id ? `נגעו במפה כדי למקם את ״${(state.stops.find(x => x.id === placing.id) || {}).name || 'התחנה'}״` : 'נגעו במפה כדי להוסיף תחנה חדשה'} : null
+    };
+  }
+  function mountMaps() {
+    if (!MapKit) return;
+    currentSpread.querySelectorAll('.dt-map[data-map]').forEach(slot => {
+      const key = slot.dataset.map;
+      MapKit.create(slot, {
+        key, label: key === 'route' ? 'מפת המסלול' : 'מפת ההצעות בדרך', data: () => mapData(key),
+        onPin: (id, kind) => select(id, {fromMap:true}),
+        onTap: placeAt, onCancelPlacing: cancelPlacing, onMove: moveStop,
+        controls: key === 'route' ? [{label:'המיקום שלנו עכשיו', svg:icons.locate, onClick:toggleLive, pressed:() => !!live}] : []
+      });
+    });
+  }
+
+  /* ── selection: one highlight shared by the list rows, the suggestion cards and the map ── */
+  function lookup(id) {
+    return state.stops.find(x => x.id === id) || suggest.items.find(x => x.id === id) || (/^r\d+$/.test(id) ? search.results[Number(id.slice(1))] : null);
+  }
+  function select(id, {fromMap = false} = {}) {
+    selectedId = selectedId === id && fromMap ? null : id;
+    root.querySelectorAll('[data-stop],[data-suggest],[data-result]').forEach(el => {
+      const mine = el.dataset.stop || el.dataset.suggest || el.dataset.result;
+      el.classList.toggle('selected', mine === selectedId);
+      const tools = el.querySelector('.dt-stop-tools');
+      if (tools) tools.hidden = mine !== selectedId;
+    });
+    const item = selectedId && lookup(selectedId);
+    if (item && Geo.placed(item)) {
+      if (!fromMap) mapInstances().forEach(m => m.reveal(item.lat, item.lon));
+      else {
+        const row = [...root.querySelectorAll('[data-stop],[data-suggest],[data-result]')].find(el => (el.dataset.stop || el.dataset.suggest || el.dataset.result) === selectedId);
+        row?.scrollIntoView({block:'nearest', behavior:reduced.matches ? 'auto' : 'smooth'});
+      }
+    }
+    invalidateMaps();
+  }
+
+  /* ── driving route: ask the service, remember the answer, fall back to a straight line ── */
+  function readRouteCache(sig) {
+    try { const c = JSON.parse(localStorage.getItem(ROUTE_CACHE) || 'null'); return c && c.sig === sig ? c.data : null; } catch { return null; }
+  }
+  function writeRouteCache(sig, data) {
+    try {
+      const path = Geo.thin(data.path, 500);
+      localStorage.setItem(ROUTE_CACHE, JSON.stringify({sig, data:{...data, path, waypoints:Geo.locateWaypoints(path, placedStops())}}));
+    } catch { /* the cache is a courtesy */ }
+  }
+  function legFor(i) {
+    const pts = placedStops(), a = state.stops[i], b = state.stops[i + 1];
+    const j = pts.indexOf(a);
+    if (j < 0 || pts[j + 1] !== b || !routeState.data || !routeState.data.legs[j]) return '';
+    const leg = routeState.data.legs[j];
+    return (routeState.data.approx ? 'בקו ישר, בערך ' : '') + Geo.km(leg.distance) + ' · ' + Geo.minutes(leg.duration);
+  }
+  function legText(id) {
+    const i = state.stops.findIndex(x => x.id === id);
+    const text = i < 0 ? '' : legFor(i);
+    return text ? '↓ ' + text : '';
+  }
+  function routeSummaryHTML() {
+    const r = routeState.data, pts = placedStops(), unplaced = state.stops.length - pts.length;
+    let text;
+    if (pts.length < 2) text = 'סמנו לפחות שתי תחנות במפה כדי לחשב מסלול.';
+    else if (routeState.status === 'loading' && !r) text = 'מחשבים מסלול נסיעה…';
+    else if (r && !r.approx) text = `<b>${Geo.km(r.distance)}</b> · כ־<b>${Geo.minutes(r.duration)}</b> נסיעה בין התחנות המסומנות`;
+    else if (r) text = `בקו ישר, הערכה בלבד: כ־<b>${Geo.km(r.distance)}</b> · <b>${Geo.minutes(r.duration)}</b>. שירות המסלולים לא זמין כרגע.`;
+    else text = 'מחשבים מסלול נסיעה…';
+    if (live && state.stops[state.stage + 1] && Geo.placed(state.stops[state.stage + 1])) {
+      const d = Geo.haversine([live.lat, live.lon], [state.stops[state.stage + 1].lat, state.stops[state.stage + 1].lon]);
+      text += ` · ${Geo.km(d)} בקו ישר מהמיקום שלנו עד התחנה הבאה`;
+    }
+    if (unplaced) text += unplaced === 1 ? ' · תחנה אחת עוד לא סומנה במפה' : ` · ${unplaced} תחנות עוד לא סומנו במפה`;
+    return text;
+  }
+  function paintRoute() {
+    root.querySelectorAll('[data-route-summary]').forEach(el => { el.innerHTML = routeSummaryHTML(); });
+    root.querySelectorAll('[data-leg]').forEach(el => { el.textContent = legText(el.dataset.leg); });
+    mapInstances().forEach(m => m.refit());
+  }
+  function scheduleRoute(delay = 450) {
+    const pts = placedStops(), sig = routeSig();
+    clearTimeout(routeTimer);
+    if (routeCtl) { routeCtl.abort(); routeCtl = null; }
+    if (pts.length < 2) { routeState = {sig, status:'none', data:null}; paintRoute(); return; }
+    if (sig === routeState.sig && routeState.data && !routeState.data.approx) return;
+    const cached = readRouteCache(sig);
+    if (cached) { routeState = {sig, status:'ok', data:cached}; paintRoute(); return; }
+    routeState = {sig, status:'loading', data:null};
+    paintRoute();
+    routeTimer = setTimeout(async () => {
+      const ctl = routeCtl = new AbortController();
+      let data, status = 'ok';
+      try { data = await Geo.route(pts, {signal:ctl.signal}); }
+      catch { if (ctl.signal.aborted) return; data = Geo.straightRoute(pts); status = 'approx'; }
+      if (routeCtl === ctl) routeCtl = null;
+      if (routeSig() !== sig) return;
+      routeState = {sig, status, data};
+      if (status === 'ok') writeRouteCache(sig, data);
+      paintRoute();
+    }, delay);
+  }
+
+  /* ── editing the stops ── */
+  const indexOfStop = id => state.stops.findIndex(x => x.id === id);
+  function stageStopId() { return state.stops[state.stage] && state.stops[state.stage].id; }
+  function keepStage(id) { const i = indexOfStop(id); state.stage = i < 0 ? Math.min(state.stage, state.stops.length - 1) : i; }
+
+  function addStop(info) {
+    const stop = {id:uid(), name:info.name, note:info.note || ''};
+    if (Geo.placed(info)) { stop.lat = info.lat; stop.lon = info.lon; }
+    const pts = placedStops(), keep = stageStopId();
+    if (Geo.placed(stop) && pts.length) {
+      const k = Geo.cheapestInsert(pts, stop);
+      if (k >= pts.length) state.stops.push(stop); else state.stops.splice(state.stops.indexOf(pts[k - 1]) + 1, 0, stop);
+    } else state.stops.push(stop);
+    keepStage(keep);
+    save(); scheduleRoute(); rerender();
+    return stop;
+  }
+  function removeStop(id) {
+    if (state.stops.length < 2) { announce('צריכה להישאר לפחות תחנה אחת במסלול'); return false; }
+    const keep = stageStopId(), i = indexOfStop(id);
+    if (i < 0) return false;
+    state.stops.splice(i, 1);
+    if (id === keep) state.stage = Math.min(i, state.stops.length - 1); else keepStage(keep);
+    if (selectedId === id) selectedId = null;
+    save(); scheduleRoute(); rerender();
+    return true;
+  }
+  function moveStopBy(id, delta) {
+    const i = indexOfStop(id), j = i + delta;
+    if (i < 0 || j < 0 || j >= state.stops.length) return;
+    const keep = stageStopId();
+    [state.stops[i], state.stops[j]] = [state.stops[j], state.stops[i]];
+    keepStage(keep);
+    save(); scheduleRoute(); rerender();
+    currentSpread.querySelector(`[data-stop="${CSS.escape(id)}"] [data-action="${delta < 0 ? 'stopup' : 'stopdown'}:${CSS.escape(id)}"]`)?.focus({preventScroll:true});
+  }
+  function moveStop(id, lat, lon, final) {                   // a pin dragged on the map
+    const s = state.stops.find(x => x.id === id);
+    if (!s) return;
+    s.lat = lat; s.lon = lon;
+    invalidateMaps();
+    if (final) { save(); scheduleRoute(); announce(`״${s.name}״ הוזזה במפה`); }
+  }
+  function startPlacing(id) {
+    placing = {id};
+    closeDialog();
+    const target = id && state.stops.find(x => x.id === id);
+    if (target && Geo.placed(target)) mapInstances().forEach(m => m.reveal(target.lat, target.lon));
+    invalidateMaps();
+    announce(id ? 'נגעו במקום במפה כדי למקם את התחנה' : 'נגעו במקום במפה כדי להוסיף תחנה');
+  }
+  function cancelPlacing() { placing = null; invalidateMaps(); }
+  async function placeAt(lat, lon) {
+    if (!placing) return;
+    const {id} = placing;
+    placing = null;
+    if (id) {
+      const s = state.stops.find(x => x.id === id);
+      if (!s) return;
+      s.lat = lat; s.lon = lon;
+      selectedId = id;
+      save(); scheduleRoute(); rerender(); announce(`״${s.name}״ סומנה במפה`);
+    } else {
+      const stop = addStop({name:'תחנה חדשה', note:'סומנה במפה', lat, lon});
+      selectedId = stop.id;
+      announce('תחנה חדשה נוספה למסלול');
+      try {
+        const name = await Geo.reverse(lat, lon);
+        const now = state.stops.find(x => x.id === stop.id);
+        if (name && now && now.name === 'תחנה חדשה') { now.name = name; save(); rerender(); }
+      } catch { /* the name stays editable */ }
+    }
+  }
+  function editStopDialog(id) {
+    const s = state.stops.find(x => x.id === id);
+    if (!s) return;
+    openDialog(`<h2>עריכת תחנה ${indexOfStop(id) + 1}</h2>
+      <form data-form="editstop" data-stop="${s.id}">
+        <label class="dt-field"><span>שם התחנה</span><input type="text" name="name" value="${esc(s.name)}" required maxlength="150"></label>
+        <label class="dt-field"><span>הערה קטנה</span><input type="text" name="note" value="${esc(s.note)}" maxlength="200"></label>
+        <p class="dt-small">${Geo.placed(s) ? 'התחנה מסומנת במפה. אפשר גם לגרור אותה במפה אחרי שבוחרים בה.' : 'התחנה עוד לא סומנה במפה, ולכן היא לא נכללת בחישוב המסלול.'}</p>
+        <div class="dt-controls"><button class="dt-button" type="submit">שמירה</button>${button(Geo.placed(s) ? 'הזזה במפה' : 'סימון במפה', 'stopplace:' + s.id, 'secondary')}</div>
+        <div class="dt-controls">${state.stops.length > 1 ? button('הסרת התחנה', 'stopremove:' + s.id, 'secondary') : ''}${button('ביטול', 'close', 'secondary')}</div>${state.stops.length > 1 ? '' : '<p class="dt-small">זו התחנה היחידה במסלול, ולכן אי אפשר להסיר אותה.</p>'}
+      </form>`);
+  }
+
+  /* ── place search (one request per tap) ── */
+  async function runSearch(q) {
+    if (searchCtl) searchCtl.abort();
+    const ctl = searchCtl = new AbortController();
+    search = {q, status:'busy', results:[]}; selectedId = null;
+    rerender();
+    try {
+      const near = placedStops()[Math.min(state.stage, placedStops().length - 1)] || null;
+      const results = await Geo.search(q, {near, signal:ctl.signal});
+      if (searchCtl !== ctl) return;
+      search = {q, status:'done', results};
+    } catch {
+      if (searchCtl !== ctl) return;
+      search = {q, status:'error', results:[]};
+    }
+    searchCtl = null;
+    rerender();
+    if (search.results.length) mapInstances().forEach(m => m.fitTo(search.results));
+    currentSpread.querySelector('.dt-result')?.scrollIntoView({block:'nearest'});
+  }
+
+  /* ── places near the route ── */
+  async function runSuggest() {
+    const cats = Object.keys(Geo.CATEGORIES).filter(k => state.prefs[k]), pts = placedStops();
+    if (!cats.length) { announce('בחרו לפחות סוג אחד של מקום לחיפוש'); return; }
+    if (!pts.length) { announce('סמנו קודם תחנה אחת לפחות במפה'); return; }
+    if (suggestCtl) suggestCtl.abort();
+    const ctl = suggestCtl = new AbortController(), sig = suggestSig();
+    suggest = {status:'busy', items:[], sig}; selectedId = null;
+    rerender();
+    try {
+      const path = routeState.data && !routeState.data.approx ? routeState.data.path : pts.map(x => [x.lat, x.lon]);
+      const radius = Math.max(1000, Math.min(9000, state.detour * 300));
+      const found = await Geo.nearby({path:path.length > 1 ? path : null, point:pts[Math.min(state.stage, pts.length - 1)], categories:cats, radius, signal:ctl.signal});
+      if (suggestCtl !== ctl) return;
+      const items = [];
+      cats.forEach(c => items.push(...found.filter(x => x.cat === c).slice(0, 6)));
+      suggest = {status:'done', items:items.map(x => ({...x, added:false})), sig};
+    } catch {
+      if (suggestCtl !== ctl) return;
+      suggest = {status:'error', items:[], sig};
+    }
+    suggestCtl = null;
+    rerender();
+    currentSpread.querySelector('.dt-suggest, .dt-warn')?.scrollIntoView({block:'nearest'});
+    announce(suggest.status === 'done' ? (suggest.items.length ? `נמצאו ${suggest.items.length} הצעות לאורך המסלול` : 'לא נמצאו הצעות בטווח הזה') : 'החיפוש לא הצליח כרגע');
+  }
+
+  /* ── "us", live: only when asked, never stored, never sent anywhere ── */
+  function stopLive(message) {
+    if (liveWatch != null) navigator.geolocation.clearWatch(liveWatch);
+    liveWatch = null; live = null;
+    invalidateMaps(); paintRoute();
+    if (message) announce(message);
+    root.querySelectorAll('[data-action="locate"]').forEach(b => { b.setAttribute('aria-pressed', 'false'); b.textContent = 'המיקום שלנו עכשיו'; });
+  }
+  function toggleLive() {
+    if (liveWatch != null) { stopLive('מעקב המיקום הופסק'); return; }
+    if (!navigator.geolocation) { announce('הדפדפן הזה לא מאפשר לאתר מיקום'); return; }
+    announce('מבקשים אישור לגשת למיקום…');
+    let first = true;
+    liveWatch = navigator.geolocation.watchPosition(pos => {
+      live = {lat:pos.coords.latitude, lon:pos.coords.longitude, accuracy:pos.coords.accuracy};
+      invalidateMaps(); paintRoute();
+      if (first) {
+        first = false;
+        mapInstances().forEach(m => m.reveal(live.lat, live.lon));
+        announce('המיקום שלנו סומן במפה');
+        root.querySelectorAll('[data-action="locate"]').forEach(b => { b.setAttribute('aria-pressed', 'true'); b.textContent = 'הפסקת מעקב מיקום'; });
+      }
+    }, err => {
+      stopLive(err.code === 1 ? 'לא ניתן אישור למיקום. אפשר לסמן את התחנות ידנית במפה.' : 'לא הצלחנו לאתר את המיקום כרגע');
+    }, {enableHighAccuracy:true, maximumAge:10000, timeout:25000});
   }
 
   /* ───────────── Photos (IndexedDB, with an honest session-only fallback) ───────────── */
@@ -516,7 +913,45 @@
     if (action === 'prev') { turnBy(-1); return; }
     if (busy) return;
     if (action === 'listgroup') { if (['pack', 'morning'].includes(args[0])) packGroup = args[0]; else shoppingGroup = args[0]; refresh(); }
-    else if (action === 'advance') { state.stage = (state.stage + 1) % state.stops.length; save(); refresh(); announce('תחנת ההדגמה עודכנה'); }
+    else if (action === 'advance') {
+      state.stage = (state.stage + 1) % state.stops.length; save(); refresh();
+      const here = state.stops[state.stage];
+      announce(`אנחנו ב״${here.name}״`);
+      if (Geo.placed(here)) mapInstances().forEach(m => m.reveal(here.lat, here.lon));
+    }
+    else if (action === 'stop') select(args.join(':'))
+    else if (action === 'stopup') moveStopBy(args[0], -1)
+    else if (action === 'stopdown') moveStopBy(args[0], 1)
+    else if (action === 'stopedit') editStopDialog(args[0])
+    else if (action === 'stopplace') startPlacing(args[0])
+    else if (action === 'addplace') startPlacing(null)
+    else if (action === 'locate') toggleLive()
+    else if (action === 'stopremove') {
+      const s = state.stops.find(x => x.id === args[0]);
+      if (s) openDialog(`<h2>להסיר את התחנה?</h2><p>״${esc(s.name)}״ תוסר מהמסלול. אפשר להוסיף אותה שוב בכל רגע.</p><div class="dt-controls">${button('ביטול', 'close', 'secondary')}${button('הסרת התחנה', 'confirmstop:' + s.id, 'accent')}</div>`);
+    }
+    else if (action === 'confirmstop') { const s = state.stops.find(x => x.id === args[0]); closeDialog(); if (s && removeStop(s.id)) announce(`״${s.name}״ הוסרה מהמסלול`); }
+    else if (action === 'resultshow') select('r' + args[0])
+    else if (action === 'resultadd') {
+      const i = Number(args[0]), r = search.results[i];
+      if (r) {
+        search = {...search, results:search.results.filter((_, k) => k !== i)}; selectedId = null;
+        const stop = addStop({name:r.name, note:'נוספה מהחיפוש', lat:r.lat, lon:r.lon});
+        mapInstances().forEach(m => m.reveal(stop.lat, stop.lon));
+        announce(`״${r.name}״ נוספה למסלול`);
+      }
+    }
+    else if (action === 'suggest') runSuggest()
+    else if (action === 'suggestshow') select(args.join(':'))
+    else if (action === 'suggestadd') {
+      const x = suggest.items.find(v => v.id === args.join(':'));
+      if (x && !x.added) {
+        x.added = true;
+        const stop = addStop({name:x.name, note:'הצעה בדרך' + (x.kind ? ' · ' + x.kind : ''), lat:x.lat, lon:x.lon});
+        mapInstances().forEach(m => m.reveal(stop.lat, stop.lon));
+        announce(`״${x.name}״ נוספה למסלול`);
+      }
+    }
     else if (action === 'recipeview') { recipeMode[args[0]] = args[1]; refresh(); }
     else if (action === 'serving') { state.servings[args[0]] = Math.max(2, Math.min(8, (state.servings[args[0]] || 2) + Number(args[1]))); save(); refresh(); }
     else if (action === 'recipebuy') {
@@ -561,15 +996,21 @@
     else if (t.id === 'dt-photo-input') { importPhotos([...t.files], root.querySelector('#dt-upload-day').value); }
     else if (t.closest('#dt-note-form')) captureDraft();
   });
-  root.addEventListener('input', e => { if (e.target.closest('#dt-note-form')) captureDraft(); });
+  root.addEventListener('input', e => { if (e.target.closest('#dt-note-form')) captureDraft(); else if (e.target.hasAttribute('data-search-input')) search.q = e.target.value; });
   root.addEventListener('submit', e => {
     if (!e.target.dataset.form) return;
     e.preventDefault();
     if (busy) return;
-    const f = e.target, values = new FormData(f), text = String(values.get('text') || '').trim();
+    const f = e.target, values = new FormData(f);
+    if (f.dataset.form === 'editstop') {
+      const s = state.stops.find(x => x.id === f.dataset.stop), name = String(values.get('name') || '').trim();
+      if (s && name) { s.name = name; s.note = String(values.get('note') || '').trim(); save(); closeDialog(); refresh(); announce('התחנה עודכנה'); }
+      return;
+    }
+    const text = String(values.get('text') || '').trim();
     if (!text) return;
+    if (f.dataset.form === 'search') { runSearch(text); return; }
     if (f.dataset.form === 'item') { state.lists[f.dataset.list].push({id:uid(), text, done:false}); save(); refresh(); announce('הפריט נוסף לרשימה'); }
-    else if (f.dataset.form === 'stop') { state.stops.push({name:text, note:'תחנה שהוספתם למסלול'}); save(); refresh(); announce('התחנה נוספה למסלול'); }
     else if (f.dataset.form === 'note') {
       state.notes.push({id:uid(), day:values.get('day'), type:values.get('type'), text});
       state.draft = {text:'', day:values.get('day'), type:values.get('type')};
@@ -587,7 +1028,7 @@
       return;
     }
     if (e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.target.closest('textarea,select,input:not([type=checkbox])')) return;
+    if (e.target.closest('textarea,select,input:not([type=checkbox]),.dt-map')) return;
     // Hebrew reading runs right to left: the next page lies to the left.
     if (e.key === 'ArrowLeft') { e.preventDefault(); turnBy(1); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); turnBy(-1); }
@@ -602,4 +1043,5 @@
   commitSpread(makeSpread(cursor));
   pageStatus();
   loadPhotos();
+  scheduleRoute(0);
 })();

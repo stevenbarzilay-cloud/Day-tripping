@@ -65,7 +65,7 @@
         // A canvas clone would copy a whole bitmap per strip. Make one picture and share it.
         try {
           const picture = document.createElement('img');
-          picture.src = original.toDataURL('image/png');
+          picture.src = original.toDataURL('image/jpeg', .86);
           picture.className = copy.className;
           picture.setAttribute('style', copy.getAttribute('style') || '');
           picture.style.width = original.clientWidth + 'px';
