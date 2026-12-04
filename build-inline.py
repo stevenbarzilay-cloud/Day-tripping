@@ -1,6 +1,12 @@
+"""Build a single self-contained HTML file from dist/ (CSS, JS, fonts and images inlined).
+
+Useful for opening the book from one file, or publishing a quick preview. The hosted
+version stays the multi-file dist/ folder; both share exactly the same source.
+
+    python3 build-inline.py            # writes build/daytripping-single-file.html
+"""
 from pathlib import Path
 import base64
-import re
 
 root = Path(__file__).resolve().parent
 dist = root / 'dist'
@@ -9,32 +15,24 @@ css = (dist / 'style.css').read_text()
 app = (dist / 'app.js').read_text()
 paper = (dist / 'paper.js').read_text()
 
-# The hosted and in-conversation versions share their actual application source.
-# Only static asset URLs and host-specific printing differ.
+def data_uri(path, mime):
+    return 'data:%s;base64,%s' % (mime, base64.b64encode(path.read_bytes()).decode())
+
+# Smaller "-inline" WebP exports keep the single file light; the hosted site uses the full-size ones.
 for name in ['journey', 'kitchen', 'stickers']:
-    payload = base64.b64encode((dist / 'assets' / (name + '-inline.webp')).read_bytes()).decode()
-    data = 'data:image/webp;base64,' + payload
-    css = css.replace('assets/' + name + '.webp', data)
-    app = app.replace('assets/' + name + '.webp', data)
+    uri = data_uri(dist / 'assets' / (name + '-inline.webp'), 'image/webp')
+    css = css.replace('assets/' + name + '.webp', uri)
+    app = app.replace('assets/' + name + '.webp', uri)
 for name in ['noto-hebrew', 'noto-serif-hebrew']:
-    payload = base64.b64encode((dist / 'assets' / (name + '.woff')).read_bytes()).decode()
-    css = css.replace('assets/' + name + '.woff', 'data:font/woff;base64,' + payload)
+    css = css.replace('assets/' + name + '.woff', data_uri(dist / 'assets' / (name + '.woff'), 'font/woff'))
+css = css.replace('assets/paper-grain.png', data_uri(dist / 'assets' / 'paper-grain.png', 'image/png'))
 
-# Scope the standalone document reset to the product, preserving the chat host.
-css = css.replace('*{box-sizing:border-box}html,body{margin:0;background:#25392f}body{font-family:\'DT Sans\',Arial,sans-serif}', '#daytripping,#daytripping *{box-sizing:border-box}')
-css = css.split('@media print')[0]
-boundary = css.index('\n#daytripping{')
-reset = re.sub(r'(?<![-\w.#])(?P<tag>button|input|textarea|select|a)(?=[,:{\[])', lambda m:'#daytripping '+m.group('tag'), css[:boundary])
-css = reset + css[boundary:]
-css += '\n#daytripping{position:relative;min-height:0}#daytripping .dt-overlay{position:absolute}#daytripping #dt-print{display:none}\n'
+html = html.replace('<link rel="stylesheet" href="style.css">', '<style>\n' + css + '\n</style>')
+html = html.replace('<script src="paper.js"></script>', '<script>\n' + paper + '\n</script>')
+html = html.replace('<script src="app.js"></script>', '<script>\n' + app + '\n</script>')
 
-fragment = html[html.index('<div id="daytripping"'):html.index('</body>')]
-fragment = fragment.replace('<script src="paper.js"></script>', '<script>\n'+paper+'\n</script>')
-fragment = fragment.replace('<script src="app.js"></script>', '<script>\n'+app+'\n</script>')
-fragment = '<style>\n'+css+'\n</style>\n'+fragment
-out = Path('/workspace/daytripping-living-book.html')
-out.write_text(fragment)
-assert out.stat().st_size < 1_000_000, out.stat().st_size
-assert '<!doctype' not in fragment.lower() and '<html' not in fragment.lower()
-assert '<script src=' not in fragment and 'assets/' not in fragment
-print(str(out) + ' — ' + str(out.stat().st_size) + ' bytes')
+out = root / 'build' / 'daytripping-single-file.html'
+out.parent.mkdir(exist_ok=True)
+out.write_text(html)
+assert 'assets/' not in html and '<script src=' not in html and 'href="style.css"' not in html
+print('%s — %d bytes' % (out, out.stat().st_size))

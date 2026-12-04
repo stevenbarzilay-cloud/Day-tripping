@@ -1,5 +1,14 @@
 # Daytripping — The Living Book Edition
 
+> **Edition 6 update (read this first).** The latest direction from the owner supersedes the parts of this document that describe an app *around* the book:
+>
+> 1. **The whole app is the book.** No masthead, intro headline, chapter strip, pagination bar or footer outside the pages. Identity lives on the cover; utilities (quiet turning, print, save status) live on the contents page under "על הספר".
+> 2. **Page turning is by swipe**, and the sheet follows the finger (`DaytrippingPaper.drag`). Buttons (inside each page's foot) and arrow keys remain as the explicit alternative. Swipes begin anywhere on the page except form fields; vertical scrolling is left to the browser.
+> 3. **Chapters are bookmark tabs on the fore-edge**, kept in portrait (they are not collapsed into a button grid on a phone). The current tab is pulled out and darker.
+> 4. **Palette: soft vintage, not green and orange.** Ivory paper, blue-black ink, dusty blue, dusty rose, sand and lilac; denim-blue cloth cover. The artwork received a matching colour pass (`tools/soften_artwork.py`); originals untouched.
+>
+> Where section 4 below says "persistent chapter switcher outside the changing page content" the bookmarks satisfy it: they sit beside the stage and never turn with the pages. Where it says "provide explicit previous/next controls", they are the foot buttons. The book now opens on the last page read (default: the cover) instead of always on the cookbook. Section 11 describes Edition v5 as it was; Edition 6 changes are listed at the end of this file.
+
 ## Handoff purpose
 
 Continue the existing Daytripping project. This document replaces the earlier illustration and page-turn direction; it does not remove the trip-planning features. Preserve the implementation and the user's data when applying it.
@@ -247,3 +256,28 @@ A local test WebP image was uploaded through the browser file chooser, reappeare
 
 The resize-during-turn, asynchronous photo hydration, deletion failure, effective reduced-motion status, and persistent temporary-photo labels were corrected after the source review. Requirements earlier in this document are the approved direction, not a claim that every future capability has already been implemented or tested. Preserve this distinction in all subsequent release notes.
 
+
+
+## 12. Edition 6 changes (full-bleed book, swipe, bookmarks, soft palette)
+
+### What changed
+
+- **Layout.** `#daytripping` is fixed full-viewport; the book object (cloth cover, page edges, stage, bookmark nav) is centred in it. One page on phones and tablets in portrait (width capped at 720px), an open spread when `(min-width:900px) and (min-height:560px) and (min-aspect-ratio:5/4)`. The same query is used in CSS and in `app.js`; keep them in step.
+- **Bookmarks.** `<nav id="dt-chapters">` holds seven tabs positioned on the left (fore-edge) of the book, vertical text, one soft hue each (`data-tone` 0–6), `aria-current="page"` on the active one. On screens shorter than 520px the nav scrolls and keeps the current tab centred.
+- **Turn controls.** Each page's foot has the folio (number, running label) and the turn buttons on the outer corners (spread: previous on the right page, next on the left page; single page: both). Focus returns to the same button after a turn.
+- **Swipe.** `setupGestures()` in `app.js`: touch starts anywhere except `input, textarea, select`; mouse/pen only from the outer 56px of the paper and never from a control. Horizontal vs vertical intent is decided after 12–14px; a taps-after-swipe guard suppresses the click that could follow. With quiet mode or reduced motion a swipe changes the page immediately (no sheet).
+- **Keys.** The listener is on `document`, so arrows work with nothing focused. Left Arrow = next, Right Arrow = previous (the next pages lie to the left in a Hebrew book). The v5 listener was attached to the app root and ignored keys until something inside had focus.
+- **Persistence.** `state.cursor` (last page) is saved with the rest of the state under the unchanged key `daytripping-book-v5`; existing data loads as before.
+- **Feedback.** Announcements are a paper-slip toast inside the book plus an `aria-live` region; a separate visually hidden live region announces chapter and page after each turn. A blocked `localStorage` shows a warning in every page foot and on the contents page.
+- **Texture.** The paper grain is now a 96px tiled PNG (`assets/paper-grain.png`) instead of an SVG turbulence filter, because every segment of the turning sheet carries a copy of the page.
+- **Type sizes.** List rows, ingredients, preferences and method steps are 16px; small notes 14px; touch controls 44px or larger.
+
+### Verified in this edition (headless Chromium, touch emulation)
+
+See `README.md` → Verification for the list and its limits. Nothing was tested on a physical phone, in Safari, or with a screen reader; the swipe feel and frame rate on a mid-range Android phone are the first things to check.
+
+### Known gaps and ideas
+
+- The previous-page turn peels the *current* page away to the left (the engine's single-page semantics); a more book-like "incoming page lands from the left" would need an engine change.
+- Print view: long lists flow across several A4 pages and the album/gallery pages are folded into the album days; physical page breaks and folio placement still need a real print proof.
+- The colour pass is a per-pixel hue/saturation adjustment on generated art, not a re-illustration; if the red tablecloth or roof should be quieter still, tune `tools/soften_artwork.py` (re-export the WebP from `artwork-originals/` first, the script is not idempotent).

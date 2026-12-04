@@ -1,6 +1,6 @@
 # Daytripping curved paper engine
 
-Source: `/workspace/sites/daytripping-book/dist/paper.js`
+Source: `dist/paper.js`
 
 ## Integration
 
@@ -31,6 +31,7 @@ Set `spread: true` only for a complete, equal-width two-page spread. For RTL nex
 
 API:
 
+- `DaytrippingPaper.drag(options)` (Edition 6) builds the same sheet but hands control to the caller: `sheet.set(0..1)` draws it at that progress while a finger drags, `sheet.release(true)` settles it forward (calls `onFinish`, which must commit the new page) and `sheet.release(false)` lets it fall back with no commit; `sheet.cancel()` drops it at once. `sheet.progress()` reads the current value. The options are those of `turn()`; `duration` only scales the settle time. Start a drag only when motion is allowed — `turn()` handles reduced motion by committing immediately, `drag()` does not.
 - `DaytrippingPaper.turn(options)` resolves `{finished: true, reducedMotion: boolean}` or `{cancelled: true}`.
 - `DaytrippingPaper.cancel(stage)` cleans up the currently running turn without committing.
 - `DaytrippingPaper.isTurning(stage)` reports whether the stage has an active turn.
@@ -52,3 +53,9 @@ The root `stage` should have stable page dimensions while the turn runs. Avoid `
 - Browser visual inspection is left to the parent (Sites/CUA workflow).
 
 For a mid-turn screenshot, the temporary `.dt-paper-overlay` reports `data-paper-progress` from 0 to 1. A slow `duration: 2600` helps inspect the curve. Its existence is not a claim of screenshot validation.
+
+## Edition 6 notes
+
+- The app maps a horizontal pointer drag to progress (`travel` is about 95% of the page width on a phone, 85% of the spread width on desktop), starts the sheet 10px past the pointer-down point so a very fast flick still registers, and commits past 30% progress or on a flick faster than 0.45px/ms.
+- Snapshots are made when the drag direction is decided (about 12px of horizontal travel), so the first frame of a swipe pays the same cloning cost as a button turn.
+- Verified in headless Chromium with CDP touch events and mouse drag: slow drag, cancel, flick, both directions, mid-turn frames on a phone page and on a spread, overlay removal afterwards. Not verified on a physical device, so frame rate on a low-end phone is unknown.

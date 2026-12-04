@@ -8,6 +8,8 @@
   const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
   const smooth = value => value * value * (3 - 2 * value);
   const set = (element, values) => Object.assign(element.style, values);
+  const PAPER = '#f5efe2'; // matches --dt-paper in style.css
+  const SHADE = '#2f2a33'; // cool, soft shading for the bending sheet
 
   function node(className, parent, styles) {
     const element = document.createElement('div');
@@ -115,39 +117,30 @@
   }
 
   /**
-   * Animate a real segmented, bending sheet over a page or a two-page spread.
+   * Build the temporary segmented, bending sheet over a page or a two-page spread.
    * `from` must be mounted and measurable. `to` may be a detached element.
    * +1: RTL next, left leaf turns to the right. -1: previous, right leaf to left.
    * The engine owns only the temporary overlay. onFinish must commit `to`.
+   * Returns a scene: draw(progress 0..1) and finish(cancelled) -> Promise.
    */
-  function turn(options) {
+  function mount(options) {
     const {
       stage, from, to,
       direction = 1,
-      duration = 1180,
       spread = false,
       onFinish,
-      signal,
-      freezeAt
+      signal
     } = options || {};
 
     if (!(stage instanceof Element) || !(from instanceof Element) || !(to instanceof Element)) {
-      return Promise.reject(new TypeError('DaytrippingPaper.turn requires stage, from and to elements.'));
+      throw new TypeError('DaytrippingPaper requires stage, from and to elements.');
     }
     cancelled(stage);
 
     const rect = from.getBoundingClientRect();
     const stageRect = stage.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) {
-      return Promise.reject(new Error('The current book page must be visible before turning.'));
-    }
-    if (signal && signal.aborted) return Promise.resolve({ cancelled: true });
-    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced || duration <= 0) {
-      try {
-        if (onFinish) onFinish();
-        return Promise.resolve({ finished: true, reducedMotion: Boolean(reduced) });
-      } catch (error) { return Promise.reject(error); }
+      throw new Error('The current book page must be visible before turning.');
     }
 
     const dir = direction >= 0 ? 1 : -1;
@@ -196,7 +189,7 @@
     });
     const incoming = node('dt-paper-incoming', scene, {
       position: 'absolute', inset: '0', overflow: 'hidden',
-      transform: 'translateZ(0px)', background: '#f8f1e3'
+      transform: 'translateZ(0px)', background: PAPER
     });
     incoming.appendChild(snapshot(to, width, height));
 
@@ -215,7 +208,7 @@
     const castShadow = node('dt-paper-cast-shadow', scene, {
       position: 'absolute', top: '2%', height: '96%',
       width: leafWidth * .8 + 'px', left: spine + 'px',
-      background: 'linear-gradient(90deg,transparent 0%,rgba(35,24,16,.62) 45%,rgba(35,24,16,.26) 70%,transparent 100%)',
+      background: 'linear-gradient(90deg,transparent 0%,rgba(38,32,40,.6) 45%,rgba(38,32,40,.25) 70%,transparent 100%)',
       filter: 'blur(15px)', opacity: '0',
       transform: 'translateZ(1px)', pointerEvents: 'none'
     });
@@ -235,7 +228,7 @@
       const commonFace = {
         position: 'absolute', inset: '0', overflow: 'hidden',
         backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden',
-        background: '#f8f1e3'
+        background: PAPER
       };
       const front = node('dt-paper-front', plane, { ...commonFace, transform: 'translateZ(.12px)' });
       const frontContent = snapshot(from, width, height);
@@ -248,11 +241,11 @@
       backContent.style.left = -backX + 'px';
       back.appendChild(backContent);
       const frontTone = node('dt-paper-front-tone', front, {
-        position: 'absolute', inset: '0', background: '#342619', opacity: '0',
+        position: 'absolute', inset: '0', background: SHADE, opacity: '0',
         pointerEvents: 'none'
       });
       const backTone = node('dt-paper-back-tone', back, {
-        position: 'absolute', inset: '0', background: '#342619', opacity: '0',
+        position: 'absolute', inset: '0', background: SHADE, opacity: '0',
         pointerEvents: 'none'
       });
       segments.push({ plane, frontTone, backTone });
@@ -261,20 +254,19 @@
     from.style.visibility = 'hidden';
     from.style.pointerEvents = 'none';
 
-    let handle = 0;
+    const handle = { id: 0 };
     let settled = false;
     let resolvePromise;
     let rejectPromise;
-    const started = performance.now();
     const promise = new Promise((resolve, reject) => {
       resolvePromise = resolve;
       rejectPromise = reject;
     });
 
     function finish(cancelledTurn) {
-      if (settled) return;
+      if (settled) return promise;
       settled = true;
-      cancelAnimationFrame(handle);
+      cancelAnimationFrame(handle.id);
       if (signal) signal.removeEventListener('abort', abort);
       let failure;
       // Commit the new real DOM while the completed temporary sheet is still covering it.
@@ -288,6 +280,7 @@
       if (active.get(stage)?.cancel === abort) active.delete(stage);
       if (failure) rejectPromise(failure);
       else resolvePromise(cancelledTurn ? { cancelled: true } : { finished: true, reducedMotion: false });
+      return promise;
     }
 
     function abort() { finish(true); }
@@ -331,26 +324,96 @@
       overlay.dataset.paperProgress = progress.toFixed(3);
     }
 
-    function frame(now) {
-      if (settled) return;
-      if (!stage.isConnected || !from.isConnected) { finish(true); return; }
-      const progress = clamp((now - started) / Math.max(160, duration), 0, 1);
-      draw(progress);
-      if (progress < 1) handle = requestAnimationFrame(frame);
-      else finish(false);
+    // Animate progress from one value to another. Resolves when the tween ends or the scene settles.
+    function tween(fromProgress, toProgress, duration, ease) {
+      return new Promise(resolve => {
+        const started = performance.now();
+        function frame(now) {
+          if (settled) { resolve(); return; }
+          if (!stage.isConnected || !from.isConnected) { finish(true); resolve(); return; }
+          const t = clamp((now - started) / Math.max(1, duration), 0, 1);
+          draw(fromProgress + (toProgress - fromProgress) * ease(t));
+          if (t < 1) handle.id = requestAnimationFrame(frame);
+          else resolve();
+        }
+        handle.id = requestAnimationFrame(frame);
+      });
     }
+
+    return { draw, finish, tween, promise, overlay, isSettled: () => settled };
+  }
+
+  /**
+   * Animate a real segmented, bending sheet over a page or a two-page spread.
+   * Resolves {finished:true, reducedMotion} or {cancelled:true}.
+   */
+  function turn(options) {
+    const { duration = 1180, freezeAt } = options || {};
+    if (!options || !(options.stage instanceof Element) || !(options.from instanceof Element) || !(options.to instanceof Element)) {
+      return Promise.reject(new TypeError('DaytrippingPaper.turn requires stage, from and to elements.'));
+    }
+    if (options.signal && options.signal.aborted) return Promise.resolve({ cancelled: true });
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced || duration <= 0) {
+      cancelled(options.stage);
+      try {
+        if (options.onFinish) options.onFinish();
+        return Promise.resolve({ finished: true, reducedMotion: Boolean(reduced) });
+      } catch (error) { return Promise.reject(error); }
+    }
+    let scene;
+    try { scene = mount(options); } catch (error) { return Promise.reject(error); }
     if (Number.isFinite(freezeAt)) {
       // Explicit development-only inspection hook. cancel(stage) releases it.
-      draw(clamp(freezeAt, 0, 1));
-    } else {
-      draw(0);
-      handle = requestAnimationFrame(frame);
+      scene.draw(clamp(freezeAt, 0, 1));
+      return scene.promise;
     }
-    return promise;
+    scene.draw(0);
+    scene.tween(0, 1, Math.max(160, duration), t => t).then(() => scene.finish(false));
+    return scene.promise;
+  }
+
+  /**
+   * Interactive turn that follows a finger or pointer.
+   *   const sheet = DaytrippingPaper.drag({stage, from, to, direction, spread, duration, onFinish});
+   *   sheet.set(0..1)          // draw the sheet at this progress
+   *   sheet.release(true|false) // settle forward (commits via onFinish) or fall back (no commit)
+   *   sheet.cancel()            // drop it immediately, no commit
+   * `release` resolves {finished:true} or {cancelled:true}. The caller decides motion
+   * preferences: do not start a drag when reduced motion is requested.
+   */
+  function drag(options) {
+    const { duration = 1100 } = options || {};
+    const scene = mount(options);
+    let progress = 0;
+    scene.draw(0);
+    return {
+      set(value) {
+        if (scene.isSettled()) return;
+        progress = clamp(value, 0, 1);
+        scene.draw(progress);
+      },
+      progress() { return progress; },
+      release(commit) {
+        if (scene.isSettled()) return scene.promise;
+        const target = commit ? 1 : 0;
+        const distance = Math.abs(target - progress);
+        // Settle gently: decelerate into the final position without bouncing.
+        const ms = Math.max(140, duration * distance * .7);
+        const ease = t => 1 - Math.pow(1 - t, 2.4);
+        return scene.tween(progress, target, ms, ease).then(() => {
+          progress = target;
+          return scene.finish(!commit);
+        });
+      },
+      cancel() { return scene.finish(true); },
+      isActive() { return !scene.isSettled(); }
+    };
   }
 
   window.DaytrippingPaper = Object.freeze({
     turn,
+    drag,
     cancel: cancelled,
     isTurning: stage => active.has(stage)
   });

@@ -2,36 +2,23 @@
 <html lang="he" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#283c32">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#47586e">
   <meta name="description" content="Daytripping — ספר מסע משפחתי. מסלול, רשימות, מתכונים ורגעים קטנים בספר אחד.">
   <title>Daytripping — הספר של הדרך</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="daytripping" dir="rtl">
-  <header class="dt-mast">
-    <a class="dt-wordmark" href="#cover" aria-label="Daytripping — כריכה">Daytripping<span>THE LITTLE GETAWAY CLUB</span></a>
-    <div class="dt-mast-right"><span class="dt-edition">קלע אלון<br><bdi>04—06.12.26</bdi></span><button type="button" id="dt-motion" class="dt-motion" aria-pressed="false">תנועה מלאה</button></div>
-  </header>
-  <main class="dt-desk">
-    <div class="dt-intro"><div><span class="dt-overline">THE LIVING TRAVEL BOOK</span><h1>כל הדרך, בין הדפים.</h1></div><span class="dt-trip-tag">סטיב · רוני · רות</span></div>
-    <nav class="dt-chapters" id="dt-chapters" aria-label="פרקים בספר"></nav>
-    <div class="dt-workspace">
-      <div class="dt-book-object">
-        <div class="dt-cover-back" aria-hidden="true"></div>
-        <div class="dt-page-edges" aria-hidden="true"></div>
-        <div id="dt-stage" class="dt-book-stage" aria-label="ספר המסע"></div>
-      </div>
-    </div>
-    <div class="dt-pagination">
-      <button type="button" id="dt-prev" class="dt-turn">הקודם</button>
-      <div class="dt-position"><strong id="dt-page-label"></strong><span id="dt-gesture-label">אפשר גם להחליק על שולי הדף</span></div>
-      <button type="button" id="dt-next" class="dt-turn dt-turn-next">הבא</button>
-    </div>
-    <div class="dt-bottomline"><span id="dt-save-state">השינויים נשמרים במכשיר הזה</span><button type="button" id="dt-print">הדפסת ספר המסע</button></div>
-    <div class="dt-announcement" id="dt-announcement" aria-live="polite" role="status"></div>
-  </main>
+  <h1 class="dt-sr-only">Daytripping — הספר של הדרך</h1>
+  <div class="dt-book">
+    <div class="dt-cover-back" aria-hidden="true"></div>
+    <div class="dt-page-edges" aria-hidden="true"></div>
+    <div id="dt-stage" class="dt-book-stage" role="group" aria-roledescription="ספר" aria-label="ספר המסע"></div>
+    <nav class="dt-bookmarks" id="dt-chapters" aria-label="פרקים בספר"></nav>
+  </div>
+  <div class="dt-toast" id="dt-announcement" role="status" aria-live="polite"></div>
+  <div class="dt-sr-only" id="dt-pagestatus" role="status" aria-live="polite"></div>
   <div class="dt-overlay" id="dt-overlay" hidden></div>
   <div class="dt-print-root" id="dt-print-root"></div>
 </div>
