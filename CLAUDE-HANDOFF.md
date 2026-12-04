@@ -1,0 +1,249 @@
+# Daytripping — The Living Book Edition
+
+## Handoff purpose
+
+Continue the existing Daytripping project. This document replaces the earlier illustration and page-turn direction; it does not remove the trip-planning features. Preserve the implementation and the user's data when applying it.
+
+The user's latest feedback is clear: the previous small geometric illustrations did not meet the desired quality, and the cookbook should feel like a real three-dimensional book. Apply that physical-book language throughout the application while keeping the app easy to operate on a phone.
+
+**Brand:** Daytripping.  
+**Language:** Hebrew, RTL.  
+**Audience:** A family using the app before, during, and after a short trip.  
+**Established direction:** Retro Road Trip + Independent Editorial; mixed scrapbook/photo book.  
+**Illustrative references:** Mid-century matchbook illustration, Saul Bass's cut-paper composition, travel ephemera, and carefully printed editorial books.
+
+## 1. Product idea
+
+Daytripping is one coherent travel book whose chapters are useful tools:
+
+- Overview and preparation.
+- Packing and shopping lists.
+- Itinerary and contextual reminders.
+- The trip cookbook.
+- Notes and small memories.
+- Photo intake.
+- The final scrapbook album.
+
+Treat the book as a navigation and composition system, not a decorative frame around an unrelated dashboard. Every chapter should feel related through paper, binding, typography, color, illustration, and physical transitions. The user must still be able to find a shopping item and complete it immediately.
+
+Do not make routine actions trigger a theatrical page turn. Completing an item, entering text, changing a quantity, or adding a sticker should be direct. Use the book turn for changes of page, recipe, and chapter.
+
+## 2. Illustration quality
+
+Use the supplied new high-resolution illustrations as the visual foundation. Keep their native source assets and record their role in the project. Do not recreate them as a handful of basic SVG polygons.
+
+The illustrations should have:
+
+- Purposeful composition, visual rhythm, and recognizable narrative subjects.
+- Convincing cut-paper edges, hand-cut or linocut details, and controlled print texture.
+- A limited, intentional palette with rich relationships between warm paper, dark ink, vermilion, mustard, and muted teal.
+- Strong silhouettes, but enough internal detail to reward viewing at full size.
+- Consistent treatment of landscapes, food, weather, and travel objects.
+- Clear space for typeset UI and captions, rather than text painted into the illustration.
+
+Use large, editorial placements. Give a single scene room to breathe; do not wallpaper every panel with small stickers. The landscape can establish the book's world, and the cookbook still life can introduce the food chapter. Images must not carry information that only a screen reader or text alternative can convey.
+
+Functional icons have a separate role. They should be restrained, legible, labeled, and consistent. Do not ask the decorative illustration system to serve as a tiny navigation icon set.
+
+Avoid generic emoji, inflated clip art, shiny gradients, random roughness, excessive paper grain, and repeating the same landscape on every page. Do not describe generated art as hand-painted or commissioned by a human illustrator.
+
+## 3. Physical book behavior
+
+Build one shared page-turn engine that can be used by every chapter and by the cookbook and album.
+
+The intended effect includes:
+
+- A book cover with a clear spine and visible page block.
+- Subtle page thickness and a consistent light direction.
+- A bending sheet with changing curvature during the turn.
+- A visible back of the turning sheet and the correct incoming page below it.
+- Contact shadows near the binding and a moving cast shadow beneath the lifted sheet.
+- A gentle settling motion at the end without bouncing or repeated movement.
+
+A rigid rectangle rotated with `rotateY()` is insufficient. A segmented DOM sheet or a subdivided mesh is acceptable if it convincingly bends, remains readable at rest, and runs reliably on a phone.
+
+Prefer one accurate, dependable effect to a more complicated effect that shows gaps, mirrors text, flashes an empty page, or drops input. If the implementation uses a practical approximation, describe it accurately as a curved-sheet page-turn effect rather than a full physical paper simulation.
+
+### Reading direction and continuity
+
+- Preserve Hebrew reading order in both layout and focus order.
+- A forward turn in an RTL spread lifts the left leaf and moves it toward the right.
+- Do not mirror the typeset page contents when showing the sheet's back.
+- Never show the outgoing page again as though it were the incoming page.
+- Clean up animation snapshots immediately after the new live page is committed.
+- Animation clones must be hidden from assistive technology and contain no reachable duplicate controls.
+- A chapter jump may use one purposeful turn; do not force the user to wait through every intermediate page.
+
+## 4. Mobile interaction
+
+The phone is the primary usage context.
+
+Show a readable single-page view at narrow widths and an open spread when enough width is available. Do not squeeze a desktop spread into a phone by shrinking text. Preserve the selected chapter and reading position across responsive changes.
+
+Use at least 16px for normal body text and form fields. Keep important labels comfortably readable and touch controls approximately 44px or larger. Maintain appropriate contrast on textured or colored paper.
+
+Always provide explicit previous/next controls. Swiping is an additional interaction, never the only one. Begin a page gesture only on the paper edge or an unoccupied paper area. Ignore gestures that begin on:
+
+- Buttons, links, checkboxes, selects, inputs, or textareas.
+- A scrollable list or long recipe.
+- A photo viewer or editing control.
+- A sticker manipulation surface.
+
+Distinguish a horizontal page gesture from ordinary vertical scrolling. Do not prevent the page from scrolling merely because the finger touched the book. Avoid automatic page turning, continuous animation, and motion triggered by typing.
+
+Respect `prefers-reduced-motion`. Provide an instantaneous page change or a minimal non-spatial transition when it is active. If a manual motion preference is offered, preserve that choice locally.
+
+## 5. Navigation and page layouts
+
+Keep one persistent, plainly labeled chapter switcher outside the changing page content. The active chapter and current page should be clear. Keep utility actions visible rather than burying them under decorative page corners.
+
+Use a varied but related family of page layouts:
+
+- **Overview:** An editorial opening spread with one major illustration and the next useful action.
+- **Lists:** Quiet paper, stable checkboxes, progress, and clear grouping.
+- **Route:** A vertical journey with stop details and a separately labeled reminder area.
+- **Recipes:** A designed cookbook spread with food illustration, servings, time, ingredients, and preparation.
+- **Notes:** A writable field-note page with dates and actual user text.
+- **Gallery:** A clear photo contact sheet and upload action.
+- **Album:** Richly composed keepsake pages combining photos, quotes, and travel ephemera.
+
+Do not repeat the same card layout or full-bleed illustration throughout the book. Balance dense utility pages with visually spacious editorial openings.
+
+## 6. Cookbook requirements
+
+The cookbook is a central demonstration of the new interaction quality.
+
+Keep these sample recipes from the trip:
+
+- פסטה שמנת, שום ופטריות
+- לחם שום וסלט אבוקדו
+- פנקייקים של בוקר
+- שוקו חם בבקתה
+
+The household is vegetarian; avoid onion and allow garlic. Recipes should suit basic cabin equipment such as a stove, pot, and pan. Use useful quantities and complete preparation instructions rather than decorative recipe titles.
+
+Ingredients must add to the shopping list without creating exact duplicates. Give a truthful result such as “נוספו 3 מצרכים” or “המצרכים כבר ברשימה”. Do not reset items already marked as purchased simply because a recipe was reopened.
+
+Turning to another recipe must preserve any unrelated checklist, notes, or gallery state. Recipe text must remain readable at larger text sizes. Long instructions must not be silently clipped by the fixed proportions of a book page.
+
+## 7. Selection, completion, and deletion
+
+The previous checkmark behavior confused the user. Separate these meanings everywhere.
+
+### Checklists
+
+A checkbox means completion only. Use a visible status such as “מוכן”, “נקנה”, or “להשלים”. Unchecking restores the pending state; it must not delete the item.
+
+### Album stickers
+
+Show the target page before editing it. Each decorative asset must use explicit actions:
+
+- “הוספה לעמוד” before it is applied.
+- “נוסף לעמוד” as the selected state.
+- “הסרה מהעמוד” as the removal action.
+
+Removing an instance from a page must not delete the asset from the symbol collection. Support multiple stickers per page. Keep a clear view of the currently applied items. Do not rely on color or an unexplained tick alone.
+
+### User content
+
+Label destructive actions with the object: “מחיקת הפתק” or “הסרת התמונה”. Prefer an undo opportunity for deletion. Do not use the same ambiguous symbol for selection, completion, closing, and removal.
+
+## 8. State and truthful integration boundaries
+
+Retain data already entered by the user. Avoid replacing the entire live page during text entry; preserve draft values and focus when a local control changes. Save checklist state, preferences, and notes locally where supported. Store photo blobs in IndexedDB when implemented, and report save failures visibly rather than silently discarding them.
+
+Use supplied trip context where needed:
+
+1. The family home.
+2. Itzik's house, where the dog stays.
+3. Hummus lunch in Ramat Yishai.
+4. The cabin in Qela Alon.
+
+Keep the distinction between the current prototype and future integrations explicit:
+
+| Area | Honest prototype treatment | Future integrated behavior |
+| --- | --- | --- |
+| Route progress | A clearly labeled simulation controlled by the user | Real route and position from a permitted provider |
+| Nearby shopping | Example reminders based on unfinished list items | Actual businesses, opening hours, route detour, and proximity |
+| Child activities | Example preference-based suggestions | Sourced nearby activities with relevant age, weather, and hours |
+| Gallery | Local file selection | An explicitly authorized photo-selection integration |
+| Google Photos | No fake connected state | Use the supported current Google Photos selection flow after checking official documentation |
+| Printing | A real print view if implemented, with limitations stated | A fully specified print export with appropriate image resolution, margins, and page order |
+
+Do not fabricate businesses, travel times, opening hours, weather, current GPS coordinates, or completed API connections. If a schematic route is shown, label it as schematic. Do not request real location or account access merely to make the visual prototype appear more advanced.
+
+## 9. Album and printing
+
+The scrapbook should feel like a designed family publication, using varied photo layouts and a coherent system of matchbook-style covers, labels, tickets, stamps, and illustrations.
+
+Use real uploaded photos when available. If example artwork stands in for a photograph, label it as illustration or a photo placeholder. Never imply it depicts a real family memory.
+
+Notes must transfer into the correct day or section. Do not drop text because it does not fit in a decorative frame. Use overflow pages, a deliberate continuation layout, or an explicit user editing control.
+
+If providing a print view:
+
+- Include full content, not the viewport's clipped or scrollable portion.
+- Exclude navigation, buttons, animated shadows, and temporary empty slots.
+- Preserve page order in RTL.
+- Avoid splitting a photo or caption across pages.
+- Distinguish a home-print PDF from a professional press-ready book.
+
+Do not claim CMYK, a particular physical resolution, bleed compliance, or print-shop readiness unless those properties have actually been generated and checked.
+
+## 10. Acceptance review
+
+Before describing the work as complete, inspect the actual app at phone and desktop widths. Report only the checks performed.
+
+1. The application opens as a working interface; the user is not handed raw source code as the primary experience.
+2. Every chapter can be reached and exited from the phone without horizontal overflow.
+3. Page turns show a curved sheet, the intended new page, coherent shadows, and no visible blank flash.
+4. The app remains usable when motion is reduced or disabled.
+5. Toggling a checklist item updates progress and survives a reload if local saving is available.
+6. Adding recipe ingredients avoids duplicates and preserves purchased state.
+7. Typing a note, changing its type/day, and saving it preserves the text and shows it in the album.
+8. Local photo selection, photo removal, and the associated album placement behave consistently.
+9. Adding/removing a sticker affects only the stated page and leaves the original asset available.
+10. Long text, increased text size, and print mode do not silently lose content.
+
+## 11. Current implementation: Book Edition v5
+
+The accompanying project is a buildless browser application. Its live source is in `dist/index.html`, `dist/style.css`, `dist/app.js`, and `dist/paper.js`, with illustrated assets in `dist/assets/`.
+
+### Implemented in this edition
+
+- **Twenty designed pages and seven chapter tabs:** trip, lists, route, cookbook, journal, photos, and album. The initial view opens the cookbook so the central new interaction is immediately visible.
+- **Responsive book layout:** one page at narrow widths, two-page spreads above the layout breakpoint. Previous/next controls and chapter jumps are available independently of gestures.
+- **Curved-sheet renderer:** 30 or 44 clipped DOM segments form a bending three-dimensional leaf, with front/back content, an incoming page beneath, tone shading, and a moving shadow. This is a practical rendered approximation, not a physics solver or a WebGL paper mesh.
+- **Motion settings:** a local quiet-mode preference plus the operating system's reduced-motion preference. The renderer also supports a safe immediate change.
+- **New illustration assets:** an illustrated journey scene, a cookbook still life, and a sheet of six original printed-souvenir illustrations. The supplied illustration assets are raster images. Do not describe them as editable vector drawings or as photographs of the actual cabin.
+- **Checklists:** completion status, packing/morning and grocery/pharmacy groups, new items, progress, and local persistence.
+- **Route:** editable stop list, manual progress simulation, reminder preferences, and detour preference. Recommendations remain illustrative.
+- **Four recipes:** complete ingredient quantities and preparation instructions; servings switch from two to eight in steps of two; exact-name ingredient deduplication when adding to shopping; separate recipe ingredient checkboxes.
+- **Journal:** day and type selection, saved draft while moving between chapters, notes reflected in the matching album day, and a confirmation dialog for deletion.
+- **Photos:** JPEG/PNG/WebP selection up to 20 MB per image, image decoding before acceptance, day assignment, local object URLs, and an IndexedDB storage path. Storage failure falls back to session-only use and must remain visibly distinguishable.
+- **Album:** one day selector for Friday/Saturday/Sunday, notes for the selected day, six decorative choices with explicit add/remove labels, and a photo viewer. The current digital album layout displays the first selected photo for that day; the gallery retains the complete collection and print mode includes all photos for each day. Do not claim a full drag-and-drop photo layout editor.
+- **Print view:** a browser print stylesheet and composed print content. It includes both ingredients and methods for recipes and all three album days with their photos and notes. Controls and editing surfaces are excluded.
+
+### Deliberate boundaries
+
+There is no live GPS, real route calculation, background proximity notification, business search, or Google Photos account connection. The detour preference does not calculate route time. The app uses local browser storage; it does not synchronize the family's data across devices. There is no professional prepress pipeline, CMYK conversion, bound-book production specification, or verified print-shop export.
+
+The scrapbook currently has a fixed designed structure and day-based content placement. Free dragging, rotation, scaling, layering, undo history, automatic multi-page photo composition, and a fully editable publishing system are future work. Keep these distinctions clear when extending or presenting the project.
+
+### Validation reported by the project owner
+
+Browser inspection was performed at a simulated 390px mobile width and at desktop width. The owner verified chapter navigation and illustrated layouts, retained note drafts across chapter changes, saved notes appearing in the journal and album, explicit sticker addition/removal, recipe servings changing from two to four, ingredient deduplication, and quiet-mode interaction.
+
+A local test WebP image was uploaded through the browser file chooser, reappeared after page reload with its saved status, and was removed through the confirmation flow. This verifies the basic IndexedDB persistence path in the test browser. Storage-quota failures were not induced. The print composition was reviewed in source; do not claim a validated professional PDF or physical print proof. A simulated mobile browser is not a physical Android/Pixel device test.
+
+### Fixed audit issues and regression checks
+
+- When viewport layout changes during an active turn, rebuild the committed destination with the new layout instead of retaining a stale one/two-page snapshot.
+- Rehydrate the destination after a transition if asynchronous photo loading/import finished while it was animating.
+- Do not announce successful permanent photo deletion when IndexedDB rejected the deletion; the image can otherwise return after reload.
+- Derive motion status and announcements from the effective state, including the system reduced-motion preference.
+- Keep session-only photo status visible after transient announcements disappear.
+- When revisiting printing, inspect long user notes and many photos for physical page breaks and folio positioning, not only CSS overflow.
+
+The resize-during-turn, asynchronous photo hydration, deletion failure, effective reduced-motion status, and persistent temporary-photo labels were corrected after the source review. Requirements earlier in this document are the approved direction, not a claim that every future capability has already been implemented or tested. Preserve this distinction in all subsequent release notes.
+
