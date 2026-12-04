@@ -13,7 +13,7 @@ dist = root / 'dist'
 html = (dist / 'index.html').read_text()
 css = (dist / 'style.css').read_text()
 app = (dist / 'app.js').read_text()
-scripts = {name: (dist / (name + '.js')).read_text() for name in ['paper', 'geo', 'map', 'booklet']}
+scripts = {name: (dist / (name + '.js')).read_text() for name in ['paper', 'geo', 'map', 'booklet', 'album-layout']}
 
 def data_uri(path, mime):
     return 'data:%s;base64,%s' % (mime, base64.b64encode(path.read_bytes()).decode())

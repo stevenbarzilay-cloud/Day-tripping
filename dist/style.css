@@ -358,8 +358,7 @@ a{color:inherit}
 .dt-board-bar{display:flex;gap:8px;align-items:center;margin-top:8px}
 .dt-board-bar select{flex:1;min-width:0}
 .dt-board-bar .dt-button{flex:none}
-.dt-board-content{display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:6px}
-.dt-board{position:relative;width:min(100%,calc(54vh * .8));aspect-ratio:4/5;flex:none;overflow:hidden;background:linear-gradient(#fbf6e8ec,#fbf6e8ec),url('assets/paper-grain.png');border:1px solid var(--dt-line-strong);border-radius:2px;box-shadow:0 9px 18px #3a3a5026,inset 0 0 0 6px #fffdf6,inset 0 0 0 7px var(--dt-line);user-select:none;-webkit-user-select:none;touch-action:pan-y}
+.dt-board{position:relative;width:100%;aspect-ratio:4/5;flex:none;overflow:hidden;background:linear-gradient(#fbf6e8ec,#fbf6e8ec),url('assets/paper-grain.png');border:1px solid var(--dt-line-strong);border-radius:2px;box-shadow:0 9px 18px #3a3a5026,inset 0 0 0 6px #fffdf6,inset 0 0 0 7px var(--dt-line);user-select:none;-webkit-user-select:none;touch-action:pan-y}
 .dt-board-empty{position:absolute;inset:0;margin:0;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--dt-muted);font-size:15px;line-height:1.6;padding:24px;pointer-events:none}
 .dt-item{position:absolute;transform:translate(-50%,-50%) rotate(var(--r,0deg)) scaleX(var(--f,1));touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:grab;container-type:inline-size;-webkit-tap-highlight-color:transparent}
 .dt-item:active{cursor:grabbing}
@@ -368,9 +367,17 @@ a{color:inherit}
 .dt-item.selected{outline:2px dashed var(--dt-rose-deep);outline-offset:4px}
 .dt-item:focus-visible{outline:3px solid var(--dt-focus);outline-offset:4px}
 .dt-item-handle{position:absolute;left:-17px;bottom:-17px;width:34px;height:34px;border-radius:50%;background:var(--dt-rose-deep) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fffdf6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12a7 7 0 0 1 12-5l2 2M19 4v5h-5M19 12a7 7 0 0 1-12 5l-2-2M5 20v-5h5'/%3E%3C/svg%3E") center/20px no-repeat;border:2px solid #fffdf6;box-shadow:0 2px 6px #0004;cursor:nwse-resize;touch-action:none}
-.dt-pol{background:#fffdf6;padding:4cqw 4cqw 13cqw;box-shadow:0 2px 8px #3a2a2a40}
-.dt-pol img{aspect-ratio:4/5;object-fit:cover}
-.dt-pol span{display:block;text-align:center;font:italic 7cqw Georgia,serif;color:var(--dt-ink-soft);margin-top:3cqw}
+/* Photo frames, sized exactly as album-layout.js counts them: a polaroid is 4% on three sides and a 13% strip for the
+   caption; the thin frame 3% all round. --a is the picture's own shape (width / height). */
+.dt-pol{position:relative;background:#fffdf6;padding:4cqw 4cqw 0;box-shadow:0 2px 8px #3a2a2a40}
+.dt-pol img{aspect-ratio:var(--a,.8);object-fit:cover}
+.dt-pol span{display:block;height:13cqw;overflow:hidden;text-align:center;font:italic 6.4cqw/13cqw Georgia,serif;color:var(--dt-ink-soft);white-space:nowrap}
+.dt-frame-thin .dt-pol{padding:3cqw;box-shadow:0 1.5px 5px #3a2a2a3a}
+.dt-frame-thin .dt-pol span{display:none}
+.dt-tape1 .dt-pol::before,.dt-tape2 .dt-pol::before,.dt-tape3 .dt-pol::before{content:'';position:absolute;left:50%;top:-4.5cqw;width:34cqw;height:9cqw;transform:translateX(-50%) rotate(-4deg);opacity:.8;
+  background:repeating-linear-gradient(112deg,#ffffff38 0 1.3cqw,#fff0 1.3cqw 2.8cqw),var(--tape,#dcc9a0);box-shadow:0 .4cqw 1cqw #3a2a2a24;pointer-events:none}
+.dt-tape2 .dt-pol::before{--tape:#8fa5b9;transform:translateX(-50%) rotate(5deg)}
+.dt-tape3 .dt-pol::before{--tape:#c99a93;transform:translateX(-50%) rotate(-2deg)}
 .dt-txt{padding:6cqw 7cqw;font-family:'DT Serif',Georgia,serif;color:var(--dt-ink)}
 .dt-txt p{margin:0;font-size:8.5cqw;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
 .dt-txt small{display:block;font:700 5.8cqw 'DT Sans',Arial,sans-serif;color:var(--dt-rose-deep);margin-bottom:2cqw}
@@ -390,9 +397,7 @@ a{color:inherit}
 .dt-tools-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 .dt-tools button{min-height:44px;padding:6px 4px;font-size:13px;line-height:1.2;background:#fffaf0;border:1px solid #a9a998;border-radius:2px;color:var(--dt-blue-deep)}
 .dt-tools button.danger{color:var(--dt-rose-deep);border-color:var(--dt-rose)}
-.dt-board-tools{width:100%;display:flex;justify-content:center}
 .dt-hint{margin:0;text-align:center}
-@media (max-height:520px){.dt-board{width:min(100%,calc(80vh * .8))}}
 .dt-sticker{display:inline-block;width:68px;height:68px;background-image:url('assets/stickers.webp');background-size:300% 200%;filter:drop-shadow(1px 2px 0 #fffcf3);transform:rotate(-7deg);flex:none}
 .dt-sticker:nth-child(2n){transform:rotate(7deg)}
 .dt-chips{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 2px}
@@ -549,3 +554,87 @@ a{color:inherit}
 .dt-check.warn .dt-check-mark{background:#f1e4c7;color:#7a5a1c}
 .dt-check.bad .dt-check-mark{background:var(--dt-rose-soft);color:var(--dt-rose-deep)}
 .dt-small .dt-link{font-size:inherit;padding:0;min-height:0}
+
+/* ───────────── 2.1: album pages, looks and the day's organizer ───────────── */
+.dt-pager{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;max-width:520px}
+.dt-pager-turn{flex:none;width:44px;height:44px;display:grid;place-items:center;border:1px solid #a7a89f;border-radius:50%;background:transparent;color:var(--dt-blue-deep);padding:0}
+.dt-pager-turn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.dt-pager-turn:disabled{opacity:.35;cursor:default}
+.dt-pager-turn:hover:not(:disabled){background:var(--dt-blue-pale)}
+.dt-pager-now{min-width:96px;text-align:center;font-size:14px;color:var(--dt-ink-soft)}
+.dt-pager-now b{font:italic 700 17px Georgia,serif;color:var(--dt-rose-deep)}
+.dt-pager-now small{display:block;font-size:12px;line-height:1.2;color:var(--dt-muted)}
+.dt-pager-add{flex:none;min-height:44px;padding:0 12px;margin-inline-start:6px;border:1px dashed var(--dt-line-strong);border-radius:22px;background:transparent;color:var(--dt-blue-deep);font-size:14px}
+.dt-board-tools{width:100%;display:flex;flex-direction:column;align-items:center}
+.dt-page-tools{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;width:100%;max-width:520px}
+.dt-page-tools .dt-button{flex:1 1 30%;min-width:0;min-height:44px;padding:6px 8px;font-size:14px;line-height:1.25}
+.dt-board-tools .dt-hint{margin:6px 0 0;text-align:center;max-width:520px}
+/* a page in miniature, for choosing its look */
+.dt-mini{position:relative;display:block;width:100%;aspect-ratio:4/5;overflow:hidden;background:#fbf6e8;border:1px solid var(--dt-line-strong);border-radius:2px}
+.dt-mini i{position:absolute;display:block;transform:translate(-50%,-50%) rotate(var(--r,0deg));background:#fffdf6;box-shadow:0 1px 2px #3a2a2a45;container-type:inline-size}
+.dt-mini img,.dt-mini b{display:block;width:92cqw;margin:4cqw 4cqw 13cqw;aspect-ratio:var(--a,.8);object-fit:cover;background:var(--dt-sand-soft)}
+.dt-mini i.thin img,.dt-mini i.thin b{width:94cqw;margin:3cqw}
+.dt-mini em{position:absolute;inset:0;display:grid;place-items:center;font-size:12px;font-style:normal;color:var(--dt-muted)}
+.dt-style-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:12px 0}
+.dt-style-card{display:flex;flex-direction:column;gap:4px;text-align:start;padding:8px;background:#fffaf0;border:1px solid var(--dt-line-strong);border-radius:3px;color:var(--dt-ink);min-width:0}
+.dt-style-card strong{font-size:16px;color:var(--dt-blue-deep);margin-top:4px}
+.dt-style-card>span:last-child{font-size:12.5px;line-height:1.4;color:var(--dt-muted)}
+.dt-style-card[aria-checked=true]{border:2px solid var(--dt-rose-deep);padding:7px;background:#fff6ee;box-shadow:0 2px 8px #86484a26}
+.dt-style-card[aria-checked=true] strong::after{content:' ✓';color:var(--dt-rose-deep)}
+/* all the pages of a day */
+.dt-org-count{min-height:22px;margin:4px 0;font-weight:700;color:var(--dt-rose-deep)}
+.dt-org-count:focus{outline:none}
+.dt-org-pages{max-height:46vh}
+.dt-org-page{border:1px solid var(--dt-line);border-radius:3px;background:#fffaf0;padding:8px;margin:0 0 8px}
+.dt-org-page.current{border-color:var(--dt-blue-soft);box-shadow:inset 3px 0 0 var(--dt-blue-soft)}
+.dt-org-page header{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:44px}
+.dt-org-page header b{font:700 16px 'DT Serif',Georgia,serif;color:var(--dt-blue-deep)}
+.dt-org-page header span{flex:1;font-size:13px;color:var(--dt-muted)}
+.dt-org-here,.dt-org-del{min-height:40px;padding:4px 14px;border-radius:20px;font-size:14px}
+.dt-org-here{background:var(--dt-rose-deep);color:var(--dt-ivory);border:1px solid var(--dt-rose-deep)}
+.dt-org-del{background:transparent;color:var(--dt-rose-deep);border:1px solid var(--dt-rose)}
+.dt-org-new{border-style:dashed;background:transparent}
+.dt-org-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px}
+.dt-org-grid:empty{display:none}
+.dt-org-photo{position:relative;display:block;padding:0;aspect-ratio:1;border:2px solid transparent;border-radius:3px;background:var(--dt-sand-soft);overflow:hidden}
+.dt-org-photo img{width:100%;height:100%;object-fit:cover;display:block}
+.dt-org-photo[aria-pressed=true]{border-color:var(--dt-rose-deep);box-shadow:0 0 0 2px #fffaf0 inset}
+.dt-org-photo[aria-pressed=true]::after{content:'✓';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--dt-rose-deep);color:#fffdf6;font:700 14px/22px Arial,sans-serif;text-align:center}
+.dt-org-auto{margin:10px 0 0;border-top:1px solid var(--dt-line);padding-top:6px}
+.dt-org-auto summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:700;color:var(--dt-blue-deep)}
+.dt-org-auto fieldset{border:0;padding:0}
+.dt-org-auto legend{font-size:14px;color:var(--dt-ink-soft);margin-bottom:6px}
+.dt-org-sure{background:#fff3ea;border-inline-start:3px solid var(--dt-rose);padding:8px 10px;font-size:14px;line-height:1.5}
+.dt-seg{display:flex;gap:6px;flex-wrap:wrap}
+.dt-seg label{position:relative;flex:1 1 0;min-width:44px}
+.dt-seg-words label{flex:1 1 40%}
+.dt-seg input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.dt-seg span{display:grid;place-items:center;min-height:44px;padding:4px 8px;border:1px solid #a9a998;border-radius:22px;font-size:14px;color:var(--dt-blue-deep);text-align:center}
+.dt-seg input:checked+span{background:var(--dt-blue);border-color:var(--dt-blue);color:#fffdf6}
+.dt-seg input:focus-visible+span{outline:3px solid var(--dt-focus);outline-offset:2px}
+/* The board takes the height the page has. The page's own controls go under it on a phone and beside it when the
+   page is wide. The room kept for them stays the same when an item is picked, so the board never jumps; on a very
+   small page the board keeps a usable size and the page scrolls instead. */
+.dt-board-content{container-type:size;padding-top:6px}
+.dt-board-layout{display:flex;flex-direction:column;align-items:center;gap:10px}
+.dt-board-content .dt-board{width:max(min(150px,100cqw),min(100cqw,calc((100cqh - 150px) * .8)))}
+@container (max-height:430px){
+  .dt-board-content .dt-board{width:max(min(150px,100cqw),min(100cqw,calc((100cqh - 128px) * .8)))}
+  .dt-board-tools .dt-hint{display:none}
+}
+@container (min-aspect-ratio:19/20) and (min-width:340px){
+  .dt-board-layout{flex-direction:row;align-items:flex-start;justify-content:center;gap:16px}
+  .dt-board-content .dt-board{width:max(150px,min(calc(100cqw - 190px),calc((100cqh - 14px) * .8)))}
+  .dt-board-tools{flex:1 1 0;min-width:170px;max-width:250px;align-items:stretch}
+  .dt-board-tools .dt-hint{display:block;text-align:start}
+  .dt-pager{flex-wrap:wrap;justify-content:center;row-gap:6px}
+  .dt-pager-now{order:-1;flex:1 1 100%}
+  .dt-pager-add{order:1;flex:1;margin:0}
+  .dt-pager-turn[data-action="apage:next"]{order:2}
+  .dt-page-tools{flex-direction:column}
+  .dt-page-tools .dt-button{flex:none;width:100%}
+  .dt-tools-grid{grid-template-columns:repeat(2,1fr)}
+}
+@container (min-aspect-ratio:19/20) and (min-width:340px) and (max-height:330px){.dt-board-tools .dt-hint{display:none}}
+/* On a short phone the two shortcuts under the album page (also in "הוספה לעמוד" and in the tabs) give their room to the board. */
+@media (max-height:720px) and (max-aspect-ratio:3/4){.dt-board-more{display:none}}

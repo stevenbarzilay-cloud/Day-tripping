@@ -38,7 +38,7 @@ Copy the APK to the phone and open it; allow "install unknown apps" for the app 
 - location permission prompt (fine or approximate), back button (asks `window.dtBack()`), restart on a renderer crash, external links in the phone's browser
 - `<queries>` for the camera intent and the `waze:` / `google.navigation:` schemes (Android 11 package visibility)
 
-Version 2.0.0 (code 3). It installs over 1.x because it is signed with the same key; the book's data is kept.
+Version 2.1.0 (code 4): album pages per day with automatic layout (the web book's change; the wrapper is the same as 2.0). It installs over 2.0 and 1.x because it is signed with the same key; the book's data is kept, and a crowded album day from 2.0 is split into pages the first time it opens.
 
 ## Tests without a phone
 

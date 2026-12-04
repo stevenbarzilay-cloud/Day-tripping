@@ -19,8 +19,8 @@ dx="${DX:-/usr/lib/android-sdk/build-tools/debian/dx}"
 keystore="${KEYSTORE:-$here/.keystore}"
 alias_name="${KEY_ALIAS:-daytripping}"
 key_pass="${KEY_PASS:-daytripping-local}"
-version_name="${VERSION_NAME:-2.0.0}"
-version_code="${VERSION_CODE:-3}"
+version_name="${VERSION_NAME:-2.1.0}"
+version_code="${VERSION_CODE:-4}"
 
 [ -f "$android_jar" ] || { echo "android.jar not found: $android_jar" >&2; exit 1; }
 rm -rf "$out"; mkdir -p "$out"/{gen,classes,www}

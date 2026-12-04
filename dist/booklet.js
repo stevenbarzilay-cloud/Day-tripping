@@ -433,7 +433,7 @@
     if (index === 3) L.page.draws.push(ctx => sticker(ctx, L.assets.stickers, 0, M + 14, H - 38, 22, -6));
   }
 
-  /* One page per day: the album page exactly as the family arranged it (stickers, photos, notes, text, lists). */
+  /* The album pages exactly as the family arranged them (stickers, photos, notes, text, lists): one booklet page each. */
   const BOARD_W = 108, BOARD_H = BOARD_W * 1.25;
   function boardCard(ctx, it, w) {
     const lineX = (str, pad) => hasHebrew(str) ? w / 2 - pad : -w / 2 + pad;
@@ -479,6 +479,21 @@
     const y0 = -h / 2 + padY + titleH + size * .95;
     lines.forEach((l, k) => text(ctx, l, tag ? 0 : lineX(l, padX + bar), y0 + k * lh, {size, weight, family: 'serif', color: C.ink, align: tag ? 'center' : undefined}));
   }
+  /* A photo in its frame, drawn to the same proportions as the album on screen (style.css .dt-pol): a polaroid with a
+     caption strip, or a thin white border; the picture cropped to the shape the page chose for it. */
+  const TAPES = [null, C.sand, C.blueSoft, '#c99a93'];
+  function boardPhoto(ctx, img, w, it) {
+    const thin = it.frame === 'thin', side = (thin ? .03 : .04) * w, top = side, bottom = (thin ? .03 : .13) * w;
+    const pw = w - 2 * side, ph = pw / (it.a || .8), h = top + ph + bottom;
+    shadowed(ctx, () => { ctx.fillStyle = '#fffdf6'; ctx.fillRect(-w / 2, -h / 2, w, h); }, thin ? 1.4 : 2.2, thin ? .5 : .9, thin ? .2 : .24);
+    ctx.fillStyle = '#fffdf6'; ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.save(); ctx.beginPath(); ctx.rect(-w / 2 + side, -h / 2 + top, pw, ph); ctx.clip();
+    if (img) coverFit(ctx, img, -w / 2 + side, -h / 2 + top, pw, ph); else { ctx.fillStyle = C.sandSoft; ctx.fillRect(-w / 2 + side, -h / 2 + top, pw, ph); }
+    ctx.restore();
+    ctx.strokeStyle = '#0000001a'; ctx.lineWidth = .2; ctx.strokeRect(-w / 2 + side, -h / 2 + top, pw, ph);
+    if (!thin && it.caption) text(ctx, it.caption, 0, h / 2 - bottom * .36, {size: .064 * w, style: 'italic', family: 'latin', color: C.inkSoft, align: 'center'});
+    if (TAPES[it.tape]) tape(ctx, 0, -h / 2 + .005 * w, .34 * w, .09 * w, [-4, 5, -2][it.tape - 1], TAPES[it.tape]);
+  }
   function drawBoardItem(ctx, it, X0, Y0, imgs, a) {
     const w = it.w * BOARD_W;
     ctx.save();
@@ -492,14 +507,21 @@
         if (img) { const h = w * (img.height / img.width); shadowed(ctx, () => ctx.drawImage(img, -w / 2, -h / 2, w, h), 1.1, .5, .22); }
       }
     } else if (it.kind === 'photo') {
-      polaroid(ctx, imgs.get(it.url), -w / 2, -w * .66, w, w * 1.32, 0, it.caption);
+      boardPhoto(ctx, imgs.get(it.url), w, it);
     } else boardCard(ctx, it, w);
     ctx.restore();
   }
-  function buildDay(L, day, items, imgs, a, content) {
+  function buildDay(L, day, pages, imgs, a, content) {
     const dayTitle = {'שישי': ['בדרך', 'צפונה.'], 'שבת': ['חום', 'בבקתה.'], 'ראשון': ['עוד קצת', 'יחד.']}[day] || [day, ''];
     const latin = {'שישי': 'FRIDAY', 'שבת': 'SATURDAY', 'ראשון': 'SUNDAY'}[day] || 'DAY ' + (content.days.indexOf(day) + 1);
-    L.start('MEMORIES · ' + latin, headBlock('THE FAMILY SCRAPBOOK · ' + latin, dayTitle.filter(Boolean)));
+    const list = pages.length ? pages : [[]];
+    list.forEach((items, k) => {
+      const head = headBlock('THE FAMILY SCRAPBOOK · ' + latin + (list.length > 1 ? ` · ${k + 1}/${list.length}` : ''), dayTitle.filter(Boolean));
+      L.start('MEMORIES · ' + latin, k ? page => head(page, true) : head);
+      buildBoard(L, items, imgs, a);
+    });
+  }
+  function buildBoard(L, items, imgs, a) {
     const p = L.page, X0 = (W - BOARD_W) / 2, Y0 = p.y - 1;
     p.draws.push(ctx => {
       shadowed(ctx, () => { ctx.fillStyle = '#fbf6e8'; ctx.fillRect(X0, Y0, BOARD_W, BOARD_H); }, 2.2, .9, .22);
@@ -607,11 +629,13 @@
       try { await Promise.all([document.fonts.load('400 16px "DT Sans"', 'אבג'), document.fonts.load('700 16px "DT Sans"', 'אבג'), document.fonts.load('700 16px "DT Serif"', 'אבג')]); } catch { /* the fallback fonts still read fine */ }
     }
     const [journey, kitchen, stickers, grain] = await Promise.all([safeImage(content.assets.journey), safeImage(content.assets.kitchen), safeImage(content.assets.stickers), safeImage(content.assets.grain)]);
-    const boardImages = new Map();
-    for (const d of content.days) for (const it of content.boards[d] || []) {
+    const boardImages = new Map(), boardItems = content.days.flatMap(d => (content.boards[d] || []).flat());
+    // the largest photo on a booklet page is ~100 mm (800 px at 200 dpi); many photos get smaller copies to spare memory
+    const photoSide = boardItems.filter(it => it.kind === 'photo').length > 12 ? 800 : 1100;
+    for (const it of boardItems) {
       stop();
       if (it.kind === 'sticker' && it.src && !boardImages.has(it.src)) boardImages.set(it.src, await safeImage(it.src));
-      else if (it.kind === 'photo' && !boardImages.has(it.url)) boardImages.set(it.url, await smallPhoto(it.url));
+      else if (it.kind === 'photo' && !boardImages.has(it.url)) boardImages.set(it.url, await smallPhoto(it.url, photoSide));
     }
     const assets = {journey, kitchen, stickers, grain};
     stop();

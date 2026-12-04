@@ -11,7 +11,7 @@
 
   const PAGE_COUNT = 20, LAST = PAGE_COUNT - 1;
   const STORAGE_KEY = 'daytripping-book-v5'; // unchanged so existing local data keeps working
-  const BOOK_VERSION = '2.0';
+  const BOOK_VERSION = '2.1';
   const assets = {journey:'assets/journey.webp', kitchen:'assets/kitchen.webp'};
   const days = ['שישי','שבת','ראשון'];
   const chapters = [
@@ -56,14 +56,47 @@
   function stickerRow(refs) {
     return refs.map((ref, k) => { const id = uid(); return {id, kind:'sticker', ref, x:refs.length === 1 ? .5 : .24 + .52 * k / (refs.length - 1), y:.82, w:stickerWidth(ref), r:tiltFor(id), z:k + 1}; });
   }
-  const boardFromOldStickers = old => Object.fromEntries(Object.entries(old || {}).map(([day, idx]) => [day, {items:stickerRow((Array.isArray(idx) ? idx : []).map(i => 'dt-v1-' + i).filter(r => stickerById[r])), seen:[]}]));
+  /* A day of the album is a few pages. A page has a look: 'collage', 'grid' (a mosaic), 'hero' (one leading photo)
+     lays its photos out by itself; 'free' leaves them where the family puts them. `touched` marks a page whose photos
+     were moved by hand: it stops rearranging itself until the family asks for it again. `per` is how many photos a page
+     takes before the next one opens, `plan` the look new pages get ('mix' takes turns). */
+  const PAGE_STYLES = ['collage', 'grid', 'hero', 'free'], PAGE_PLANS = ['mix', 'collage', 'grid', 'hero'], MIX = ['hero', 'collage', 'grid'];
+  const DEFAULT_PER = 4;
+  const styleFor = (plan, index) => plan === 'mix' ? MIX[index % MIX.length] : (PAGE_STYLES.includes(plan) ? plan : 'collage');
+  const newPage = (style, items = []) => ({id:uid(), items, style, touched:false, v:0});
+  /* n photos over pages of at most `per`, as evenly as possible: 22 by 4 is 4,4,4,4,3,3, never a lonely last one. */
+  const evenSizes = (n, per) => { const pages = Math.max(1, Math.ceil(n / per)), base = Math.floor(n / pages), extra = n % pages; return Array.from({length:pages}, (_, i) => base + (i < extra ? 1 : 0)); };
+  const freshDay = items => ({pages:[newPage(styleFor('mix', 0), items)], seen:[], per:DEFAULT_PER, plan:'mix'});
+  const boardFromOldStickers = old => Object.fromEntries(Object.entries(old || {}).map(([day, idx]) => [day, freshDay(stickerRow((Array.isArray(idx) ? idx : []).map(i => 'dt-v1-' + i).filter(r => stickerById[r])))]));
+  const cleanItems = list => (Array.isArray(list) ? list : [])
+    .filter(it => it && typeof it.id === 'string' && BOARD_KINDS.includes(it.kind) && [it.x, it.y, it.w].every(Number.isFinite) && (it.kind !== 'sticker' || stickerById[it.ref]))
+    .map(it => {
+      const out = {...it, x:clamp(it.x, 0, 1), y:clamp(it.y, 0, 1), w:clamp(it.w, .08, .95), r:Number(it.r) || 0, z:Number(it.z) || 1};
+      if (it.kind === 'photo') {
+        out.a = Number.isFinite(it.a) ? clamp(it.a, .4, 2.5) : .8;            // 2.0 framed every photo 4:5
+        out.frame = it.frame === 'thin' ? 'thin' : 'pol';
+        out.tape = [1, 2, 3].includes(it.tape) ? it.tape : 0;
+      }
+      return out;
+    });
+  /* Up to 2.0 a day had one page. One that holds more photos than a page takes (22 on Friday, piled on each other)
+     is spread over pages of `per`, laid out as soon as the photos are loaded; a lighter one keeps its arrangement. */
+  function splitOldPage(items, per, plan) {
+    const pics = items.filter(it => it.kind === 'photo'), rest = items.filter(it => it.kind !== 'photo');
+    if (pics.length <= per) return [{...newPage(styleFor(plan, 0), items), touched:pics.length > 0}];
+    let k = 0;
+    return evenSizes(pics.length, per).map((size, i) => ({...newPage(styleFor(plan, i), [...(i ? [] : rest), ...pics.slice(k, k += size)]), dirty:true}));
+  }
   function cleanBoard(raw) {
     const out = {};
     for (const [day, b] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
-      const items = (Array.isArray(b?.items) ? b.items : [])
-        .filter(it => it && typeof it.id === 'string' && BOARD_KINDS.includes(it.kind) && [it.x, it.y, it.w].every(Number.isFinite) && (it.kind !== 'sticker' || stickerById[it.ref]))
-        .map(it => ({...it, x:clamp(it.x, 0, 1), y:clamp(it.y, 0, 1), w:clamp(it.w, .08, .95), r:Number(it.r) || 0, z:Number(it.z) || 1}));
-      out[day] = {items, seen:Array.isArray(b?.seen) ? b.seen.filter(x => typeof x === 'string') : []};
+      const per = clamp(Math.round(Number(b?.per)) || DEFAULT_PER, 1, 6), plan = PAGE_PLANS.includes(b?.plan) ? b.plan : 'mix';
+      let pages = Array.isArray(b?.pages)
+        ? b.pages.filter(pg => pg && typeof pg === 'object').map(pg => ({id:typeof pg.id === 'string' ? pg.id : uid(), items:cleanItems(pg.items),
+            style:PAGE_STYLES.includes(pg.style) ? pg.style : 'collage', touched:!!pg.touched, v:Math.max(0, Math.round(Number(pg.v)) || 0), ...(pg.dirty ? {dirty:true} : {})}))
+        : splitOldPage(cleanItems(b?.items), per, plan);
+      if (!pages.length) pages = [newPage(styleFor(plan, 0))];
+      out[day] = {pages, seen:Array.isArray(b?.seen) ? b.seen.filter(x => typeof x === 'string') : [], per, plan};
     }
     return out;
   }
@@ -83,7 +116,7 @@
       {id:uid(), name:'הצימר בקלע אלון', note:'פורקים, מכינים קפה ומתחילים לנוח', lat:33.1319, lon:35.6864}
     ],
     stage:0, prefs:{pharmacy:true, grocery:true, fuel:true, breaks:true, food:false, outdoors:true, play:false, sights:false, toilets:false, live:false}, detour:10, radius:5,
-    notes:[], draft:{text:'', day:'שישי', type:'רגע קטן'}, albumDay:'שישי',
+    notes:[], draft:{text:'', day:'שישי', type:'רגע קטן'}, albumDay:'שישי', albumAt:{},
     board:boardFromOldStickers({'שישי':[5], 'שבת':[1,0], 'ראשון':[2]}), servings:{0:2,1:2,2:2,3:2}, ingredientChecks:{}, quiet:false,
     cursor:0 // the page the reader was last on; the book reopens there
   };
@@ -95,6 +128,8 @@
         draft:{...fresh.draft, ...saved.draft}, servings:{...fresh.servings, ...saved.servings}};
       // Older saves kept stickers as a list of sprite positions per day; they become movable items on the day's board.
       state.board = cleanBoard(saved.board || boardFromOldStickers(saved.stickers));
+      // which page of each day the album was open at
+      state.albumAt = Object.fromEntries(Object.entries(saved.albumAt && typeof saved.albumAt === 'object' ? saved.albumAt : {}).filter(([, i]) => Number.isInteger(i) && i >= 0));
       delete state.stickers;
       // Older saves had no ids or coordinates: give the well-known sample stops their places, leave the rest to be marked on the map.
       const known = Object.fromEntries(fresh.stops.filter(x => Number.isFinite(x.lat)).map(x => [x.name, x]));
@@ -369,9 +404,22 @@
   /* ───────────── The album: a board you arrange ───────────── */
   const listNames = {pack:'אריזה', morning:'בבוקר', grocery:'סופר', pharmacy:'סופר־פארם'};
   const textStyles = {note:'פתק על הדף', tag:'תווית', plain:'כתב ישר על הנייר'};
-  const boardOf = day => state.board[day] || (state.board[day] = {items:[], seen:[]});
-  const findItem = (day, id) => boardOf(day).items.find(i => i.id === id);
-  const topZ = day => boardOf(day).items.reduce((m, i) => Math.max(m, i.z || 0), 0);
+  /* ── the pages of a day ── */
+  const Layout = window.DaytrippingLayout;
+  const STYLE_NAMES = {collage:'קולאז׳', grid:'פסיפס', hero:'תמונה מובילה', free:'חופשי', mix:'מתחלף'};
+  const STYLE_HINTS = {collage:'פולארואידים מוטים קצת, חלקם עם סלוטייפ', grid:'שורות מסודרות, כל תמונה בצורה שלה', hero:'תמונה אחת גדולה, והשאר קטנות לידה', free:'אתם מסדרים ביד, והעמוד לא זז מעצמו'};
+  const dayBoard = day => state.board[day] || (state.board[day] = freshDay([]));
+  const pageIndex = day => clamp(Number(state.albumAt[day]) || 0, 0, dayBoard(day).pages.length - 1);
+  const curPage = day => dayBoard(day).pages[pageIndex(day)];
+  const showPage = (day, i) => { state.albumAt[day] = clamp(i, 0, dayBoard(day).pages.length - 1); };
+  const dayItems = day => dayBoard(day).pages.flatMap(pg => pg.items);
+  const pageOfItem = (day, id) => dayBoard(day).pages.find(pg => pg.items.some(i => i.id === id));
+  const findItem = (day, id) => curPage(day).items.find(i => i.id === id);
+  const topZ = pg => pg.items.reduce((m, i) => Math.max(m, i.z || 0), 0);
+  const pagePhotos = pg => pg.items.filter(i => i.kind === 'photo');
+  const autoPage = pg => !!Layout && pg.style !== 'free' && !pg.touched;
+  const photoAspect = ref => { const p = photos.find(x => x.id === ref); return p && p.w > 0 && p.h > 0 ? p.w / p.h : .75; };
+  const looseWidth = pg => clamp(.92 / Math.ceil(Math.sqrt(pagePhotos(pg).length + 1)), .28, .46);
   const BOARD_SLOTS = [.2, .4, .58, .76, .9].flatMap(y => [.2, .5, .8].map(x => [x, y]));
   /* A new item lands where the board is emptiest, so adding several things does not pile them on one spot. */
   function freeSpot(items, w) {
@@ -382,32 +430,162 @@
     }
     return best;
   }
-  const BOARD_ACTIONS = new Set(['boardadd', 'addmenu', 'stickerfilter', 'stickeradd', 'stickerremove', 'addnote', 'addphoto', 'itemedit', 'itemremove', 'itemsize', 'itemrot', 'itemflip', 'itemfront', 'itemback', 'pick']);
+  const BOARD_ACTIONS = new Set(['boardadd', 'addmenu', 'stickerfilter', 'stickeradd', 'stickerremove', 'addnote', 'addphoto', 'itemedit', 'itemremove', 'itemsize', 'itemrot', 'itemflip', 'itemfront', 'itemback', 'pick',
+    'apage', 'pagedesign', 'pagestyle', 'pagevariant', 'pagedelete', 'pageorg', 'orgpick', 'orgmove', 'orgdel', 'orgsure', 'orgauto', 'photomove', 'photomain']);
   let boardSel = null, photosReady = false, stickerFilter = 'all', boardGesture = null;
   const widthFor = (kind, ref) => kind === 'sticker' ? stickerWidth(ref) : ({photo:.46, note:.54, text:.5, list:.54}[kind] || .3);
-  function addItem(day, props) {
-    const b = boardOf(day), id = uid(), w = widthFor(props.kind, props.ref), [ax, ay] = freeSpot(b.items, w);
+  /* Puts an item where the page is emptiest (stickers, text, lists, notes, and photos on a page arranged by hand). */
+  function addItem(day, props, pg = curPage(day)) {
+    const id = uid(), w = props.kind === 'photo' ? looseWidth(pg) : widthFor(props.kind, props.ref), [ax, ay] = freeSpot(pg.items, w);
     const half = Math.min(.5, w / 2 + .02);
-    const it = {id, x:clamp(ax + ((hashOf(id) % 7) - 3) / 100, half, 1 - half), y:clamp(ay + ((hashOf(id + 'y') % 7) - 3) / 100, .14, .86), w, r:tiltFor(id), z:topZ(day) + 1, ...props};
-    b.items.push(it);
+    const it = {id, x:clamp(ax + ((hashOf(id) % 7) - 3) / 100, half, 1 - half), y:clamp(ay + ((hashOf(id + 'y') % 7) - 3) / 100, .14, .86), w, r:tiltFor(id), z:topZ(pg) + 1, ...props};
+    if (it.kind === 'photo') Object.assign(it, {a:clamp(photoAspect(it.ref), .75, 4 / 3), frame:'pol', tape:0, r:clamp(it.r, -4, 4)});
+    pg.items.push(it);
     return it;
   }
-  /* Photos and journal notes of a day appear on its page on their own, once; taking one off the page keeps it from coming back. */
+  /* A photo joins a page: on a page that arranges itself it waits for arrange(); on one arranged by hand it takes a free spot. */
+  function putPhoto(day, pg, ref) {
+    if (!autoPage(pg)) return addItem(day, {kind:'photo', ref}, pg);
+    const it = {id:uid(), kind:'photo', ref, x:.5, y:.5, w:.4, r:0, z:topZ(pg) + 1, a:.75, frame:'pol', tape:0};
+    pg.items.push(it);
+    return it;
+  }
+  /* Where a text, note or list card sits (board widths; y down the 4:5 board), so the photos can leave the words readable.
+     Its height is what the screen showed last time, or a fair guess from the length of the text. */
+  const cardHeights = new Map();
+  const isCard = it => it.kind === 'text' || it.kind === 'note' || it.kind === 'list';
+  function cardBox(it) {
+    let h = cardHeights.get(it.id);
+    if (!h) {
+      if (it.kind === 'list') h = .3 + .126 * Math.max(1, (it.ids || []).length);
+      else {
+        const text = it.kind === 'note' ? (state.notes.find(n => n.id === it.ref)?.text || '') : String(it.text || '');
+        const plain = it.kind === 'text' && it.style === 'plain', perLine = plain ? 15 : 19;
+        const lines = text.split('\n').reduce((sum, par) => sum + Math.max(1, Math.ceil(par.length / perLine)), 0);
+        h = (plain ? .04 : .12) + (it.kind === 'note' ? .09 : 0) + (plain ? .1375 : .119) * Math.min(lines, 30);
+      }
+    }
+    const cy = it.y * 1.25, half = it.w * h / 2;
+    return {x0:it.x - it.w / 2, x1:it.x + it.w / 2, y0:cy - half, y1:cy + half};
+  }
+  function measureCards() {
+    currentSpread?.querySelectorAll('.dt-item-text,.dt-item-note,.dt-item-list').forEach(el => { if (el.offsetWidth) cardHeights.set(el.dataset.bitem, el.offsetHeight / el.offsetWidth); });
+  }
+  const layoutOf = (pg, style, variant) => Layout.layout(pagePhotos(pg).map(it => ({id:it.id, aspect:photoAspect(it.ref)})), style, {variant, seed:hashOf(pg.id), avoid:pg.items.filter(isCard).map(cardBox)});
+  /* Lays the page's photos out in its look, in their order on the page. Stickers, notes, text and lists stay where
+     they are, above the photos. `force` also undoes a hand arrangement (the family asked for it). */
+  function arrange(pg, force = false) {
+    delete pg.dirty;
+    if (!Layout || pg.style === 'free' || (pg.touched && !force)) return;
+    pg.touched = false;
+    const pics = pagePhotos(pg);
+    const spots = new Map(layoutOf(pg, pg.style, pg.v || 0).map(s => [s.id, s]));
+    pics.forEach((it, i) => {
+      const s = spots.get(it.id);
+      if (!s) return;
+      Object.assign(it, {x:s.x, y:s.y, w:s.w, r:s.r, a:s.a, frame:s.frame, tape:s.tape, z:i + 1});
+      delete it.flip;
+    });
+    pg.items.filter(it => it.kind !== 'photo').sort((p, q) => p.z - q.z).forEach((it, k) => { it.z = pics.length + 1 + k; });
+  }
+  /* Words came, went or changed on a page that arranges itself: its photos make room for them again. */
+  const reflow = pg => { if (pg && autoPage(pg) && pagePhotos(pg).length) arrange(pg); };
+  /* Photos added from an album page go to that page first (and the album shows where they landed). */
+  let albumTarget = null;
+  /* Photos and journal notes of a day find their way onto its pages on their own, once; taking one off a page keeps
+     it from coming back. New photos fill the page they are aimed at (or the last one), then open pages right after it,
+     `per` photos each. A page that arranges itself does so again whenever its photos change. */
   function syncBoard(day) {
-    const b = boardOf(day);
+    const b = dayBoard(day), redo = new Set();
     let changed = false;
-    const keep = b.items.filter(it => it.kind === 'photo' ? (!photosReady || photos.some(p => p.id === it.ref)) : it.kind === 'note' ? state.notes.some(n => n.id === it.ref) : true);
-    if (keep.length !== b.items.length) { b.items = keep; changed = true; }
-    const count = kind => b.items.filter(it => it.kind === kind).length;
-    if (photosReady) photos.filter(p => p.day === day && !b.seen.includes('p:' + p.id)).forEach(p => {
-      const k = count('photo'); b.seen.push('p:' + p.id);
-      addItem(day, {kind:'photo', ref:p.id, r:k % 2 ? 3 : -3}); changed = true;
+    const current = curPage(day), at = pageIndex(day);
+    for (const pg of b.pages) {
+      const keep = pg.items.filter(it => it.kind === 'photo' ? (!photosReady || photos.some(p => p.id === it.ref)) : it.kind === 'note' ? state.notes.some(n => n.id === it.ref) : true);
+      if (keep.length === pg.items.length) continue;
+      if (keep.filter(it => it.kind === 'photo').length < pagePhotos(pg).length) redo.add(pg);
+      pg.gone = !keep.length;                       // emptied by deleting what was on it
+      pg.items = keep; changed = true;
+    }
+    if (b.pages.some(pg => pg.gone)) {
+      b.pages = b.pages.filter(pg => !pg.gone);
+      if (!b.pages.length) b.pages.push(newPage(styleFor(b.plan, 0)));
+      showPage(day, b.pages.includes(current) ? b.pages.indexOf(current) : at);
+    }
+    b.pages.forEach(pg => { delete pg.gone; });
+    if (photosReady) {
+      const added = photos.filter(p => p.day === day && !b.seen.includes('p:' + p.id));
+      const aimed = !!albumTarget && albumTarget.day === day && Date.now() < albumTarget.until;
+      const first = (aimed && b.pages.find(x => x.id === albumTarget.page)) || b.pages[b.pages.length - 1];
+      // a batch fills what is left of its page, and the rest spreads evenly over new pages right after it
+      const room = Math.min(added.length, Math.max(0, b.per - pagePhotos(first).length)), slots = Array(room).fill(first);
+      let at = b.pages.indexOf(first) + 1;
+      for (const size of added.length > room ? evenSizes(added.length - room, b.per) : []) {
+        const pg = newPage(styleFor(b.plan, at));
+        b.pages.splice(at++, 0, pg);
+        for (let i = 0; i < size; i++) slots.push(pg);
+      }
+      added.forEach((p, i) => {
+        b.seen.push('p:' + p.id);
+        putPhoto(day, slots[i], p.id);
+        if (autoPage(slots[i])) redo.add(slots[i]);
+        changed = true;
+      });
+      if (aimed && slots.length) { showPage(day, b.pages.indexOf(slots[0])); albumTarget = null; }
+      b.pages.forEach(x => { if (x.dirty) redo.add(x); });
+      redo.forEach(x => { if (b.pages.includes(x)) { arrange(x); changed = true; } });
+    }
+    const notesTo = curPage(day);
+    let noted = false;
+    state.notes.filter(n => n.day === day && !b.seen.includes('n:' + n.id)).forEach((n, k) => {
+      b.seen.push('n:' + n.id);
+      addItem(day, {kind:'note', ref:n.id, r:k % 2 ? 2 : -2}, notesTo); changed = noted = true;
     });
-    state.notes.filter(n => n.day === day && !b.seen.includes('n:' + n.id)).forEach(n => {
-      const k = count('note'); b.seen.push('n:' + n.id);
-      addItem(day, {kind:'note', ref:n.id, r:k % 2 ? 2 : -2}); changed = true;
-    });
+    if (noted && photosReady) reflow(notesTo);
     if (changed) save();
+  }
+  /* Moves photos (item ids) to another page of the same day, or to a new page at the end ('new'). A page left empty goes away. */
+  function movePhotos(day, ids, to) {
+    const b = dayBoard(day), list = ids.filter(id => pageOfItem(day, id));
+    if (!list.length) return null;
+    let target = b.pages.find(pg => pg.id === to);
+    if (!target) { target = newPage(styleFor(b.plan, b.pages.length)); b.pages.push(target); }
+    const changedPages = new Set([target]);
+    let moved = 0;
+    for (const id of list) {
+      const from = pageOfItem(day, id);
+      if (from === target) continue;
+      const it = from.items.find(x => x.id === id);
+      from.items = from.items.filter(x => x !== it);
+      changedPages.add(from);
+      if (!autoPage(target)) {
+        const w = looseWidth(target), [ax, ay] = freeSpot(target.items, w);
+        Object.assign(it, {x:ax, y:ay, w, r:clamp(tiltFor(it.id), -4, 4)});
+      }
+      it.z = topZ(target) + 1;
+      target.items.push(it);
+      moved++;
+    }
+    const emptied = b.pages.filter(pg => pg !== target && changedPages.has(pg) && !pg.items.length);
+    b.pages = b.pages.filter(pg => !emptied.includes(pg));
+    changedPages.forEach(pg => { if (b.pages.includes(pg) && autoPage(pg)) arrange(pg); });
+    showPage(day, b.pages.indexOf(target));
+    return {moved, page:b.pages.indexOf(target), emptied:emptied.length};
+  }
+  /* All the day's photos, in their order, over pages of `per` in the day's look. Stickers and text stay on their pages. */
+  function redistribute(day) {
+    const b = dayBoard(day), pics = b.pages.flatMap(pagePhotos);
+    b.pages.forEach(pg => { pg.items = pg.items.filter(it => it.kind !== 'photo'); });
+    const sizes = pics.length ? evenSizes(pics.length, b.per) : [];
+    let k = 0;
+    sizes.forEach((size, i) => {
+      const pg = b.pages[i] || (b.pages[i] = newPage(styleFor(b.plan, i)));
+      Object.assign(pg, {style:styleFor(b.plan, i), v:0, touched:false});
+      pg.items.push(...pics.slice(k, k += size));
+      arrange(pg, true);
+    });
+    b.pages = b.pages.filter((pg, i) => i < Math.max(1, sizes.length) || pg.items.length);
+    showPage(day, 0);
+    return sizes.length;
   }
 
   const stickerEl = (s, full) => s.sprite
@@ -428,35 +606,126 @@
     const arr = state.lists[it.ref] || [], rows = arr.filter(x => (it.ids || []).includes(x.id));
     return `<div class="dt-listcard"><b>${esc(listNames[it.ref] || 'רשימה')}</b><ul>${rows.map(x => `<li class="${x.done ? 'done' : ''}">${esc(x.text)}</li>`).join('') || '<li>אין פריטים</li>'}</ul></div>`;
   }
-  const itemStyle = it => `left:${(it.x * 100).toFixed(2)}%;top:${(it.y * 100).toFixed(2)}%;width:${(it.w * 100).toFixed(2)}%;z-index:${it.z};--r:${it.r}deg;--f:${it.flip ? -1 : 1}`;
+  const itemStyle = it => `left:${(it.x * 100).toFixed(2)}%;top:${(it.y * 100).toFixed(2)}%;width:${(it.w * 100).toFixed(2)}%;z-index:${it.z};--r:${it.r}deg;--f:${it.flip ? -1 : 1}${it.kind === 'photo' ? ';--a:' + (it.a || .8) : ''}`;
   function itemHTML(day, it) {
     const inner = itemInner(day, it);
     if (!inner) return '';
-    const sel = it.id === boardSel;
-    return `<div class="dt-item dt-item-${it.kind}${sel ? ' selected' : ''}" data-bitem="${it.id}" tabindex="0" role="button" aria-pressed="${sel}" aria-label="${esc(itemLabel(day, it))}" style="${itemStyle(it)}">${inner}${sel ? '<span class="dt-item-handle" data-handle aria-hidden="true"></span>' : ''}</div>`;
+    const sel = it.id === boardSel, look = it.kind === 'photo' ? ` dt-frame-${it.frame === 'thin' ? 'thin' : 'pol'}${it.tape ? ' dt-tape' + it.tape : ''}` : '';
+    return `<div class="dt-item dt-item-${it.kind}${look}${sel ? ' selected' : ''}" data-bitem="${it.id}" tabindex="0" role="button" aria-pressed="${sel}" aria-label="${esc(itemLabel(day, it))}" style="${itemStyle(it)}">${inner}${sel ? '<span class="dt-item-handle" data-handle aria-hidden="true"></span>' : ''}</div>`;
+  }
+  const photoCount = n => n === 1 ? 'תמונה אחת' : n + ' תמונות';
+  const pagerLook = pg => STYLE_NAMES[pg.style] + (pg.touched && pg.style !== 'free' ? ' · סודר ביד' : '');
+  const PAGER_ARROW = {prev:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>', next:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>'};
+  /* Under the board when nothing is picked: the page's look, another arrangement of it, and all the day's pages. */
+  function pageTools(day) {
+    const b = dayBoard(day), pg = curPage(day), n = pagePhotos(pg).length;
+    const third = pg.style !== 'free' && n ? button(pg.touched ? 'לסדר מחדש' : 'סידור אחר', 'pagevariant', 'secondary')
+      : !pg.items.length && b.pages.length > 1 ? button('מחיקת העמוד', 'pagedelete', 'secondary') : '';
+    const hint = pg.touched && pg.style !== 'free' ? 'הזזתם כאן תמונות ביד, אז העמוד לא מסתדר מעצמו. ״לסדר מחדש״ מחזיר את העיצוב.'
+      : 'גוררים כדי להזיז. נגיעה בפריט פותחת גודל, סיבוב והעברה לעמוד אחר.';
+    const i = pageIndex(day), count = b.pages.length;
+    return `<div class="dt-pager" role="group" aria-label="העמודים של יום ${esc(day)}">
+        <button type="button" class="dt-pager-turn" data-action="apage:prev" aria-label="העמוד הקודם"${i ? '' : ' disabled'}>${PAGER_ARROW.prev}</button>
+        <span class="dt-pager-now">עמוד <b>${i + 1}</b> מתוך ${count}<small data-pager-look>${pagerLook(pg)}</small></span>
+        <button type="button" class="dt-pager-turn" data-action="apage:next" aria-label="העמוד הבא"${i < count - 1 ? '' : ' disabled'}>${PAGER_ARROW.next}</button>
+        <button type="button" class="dt-pager-add" data-action="apage:new" aria-label="עמוד חדש אחרי העמוד הזה">+ עמוד</button>
+      </div>
+      <div class="dt-page-tools" role="group" aria-label="העמוד">${button('עיצוב', 'pagedesign', 'secondary')}${third}${button('כל העמודים', 'pageorg', 'secondary')}</div>
+      <p class="dt-small dt-hint">${hint}</p>`;
   }
   function boardTools(day) {
-    const it = boardSel && findItem(day, boardSel);
-    if (!it) return '<p class="dt-small dt-hint">גררו פריט כדי להזיז אותו. נגעו בפריט כדי לבחור בו, ואז אפשר לשנות גודל וסיבוב בכפתורים, בעיגול שבפינה או בשתי אצבעות.</p>';
+    const pg = curPage(day), it = boardSel && findItem(day, boardSel);
+    if (!it) return pageTools(day);
     const b = (label, act, cls = '') => `<button type="button" class="${cls}" data-action="${act}">${label}</button>`;
+    const own = it.kind === 'sticker' ? b('היפוך', 'itemflip') : it.kind === 'text' || it.kind === 'list' ? b(it.kind === 'text' ? 'עריכה' : 'בחירת פריטים', 'itemedit')
+      : it.kind === 'photo' ? b('לעמוד אחר', 'photomove') + (pg.style === 'hero' && pagePhotos(pg)[0] !== it ? b('לתמונה הראשית', 'photomain') : '') : '';
     return `<div class="dt-tools" role="toolbar" aria-label="עריכת הפריט הנבחר"><strong class="dt-tools-name">${esc(itemLabel(day, it))}</strong>
-      <div class="dt-tools-grid">${b('קטן יותר', 'itemsize:-')}${b('גדול יותר', 'itemsize:+')}${b('סיבוב ↶', 'itemrot:-')}${b('סיבוב ↷', 'itemrot:+')}${b('לפנים', 'itemfront')}${b('לאחור', 'itemback')}${it.kind === 'sticker' ? b('היפוך', 'itemflip') : it.kind === 'text' || it.kind === 'list' ? b(it.kind === 'text' ? 'עריכה' : 'בחירת פריטים', 'itemedit') : ''}${b('הסרה מהעמוד', 'itemremove', 'danger')}</div></div>`;
+      <div class="dt-tools-grid">${b('קטן יותר', 'itemsize:-')}${b('גדול יותר', 'itemsize:+')}${b('סיבוב ↶', 'itemrot:-')}${b('סיבוב ↷', 'itemrot:+')}${b('לפנים', 'itemfront')}${b('לאחור', 'itemback')}${own}${b('הסרה מהעמוד', 'itemremove', 'danger')}</div></div>`;
   }
   function albumPage(n, day = state.albumDay) {
     syncBoard(day);
-    const items = boardOf(day).items.slice().sort((p, q) => p.z - q.z);
+    const b = dayBoard(day), i = pageIndex(day), pg = b.pages[i], count = b.pages.length;
+    const items = pg.items.slice().sort((p, q) => p.z - q.z);
+    const empty = i ? 'עמוד ריק.<br>העבירו אליו תמונות מ״כל העמודים״,<br>או הוסיפו משהו חדש.' : 'העמוד ריק.<br>הוסיפו מדבקה, טקסט, רשימה או תמונה.';
     return wrap(n, eyebrow('THE FAMILY SCRAPBOOK') +
       `<h2>${day === 'שישי' ? 'בדרך צפונה.' : day === 'שבת' ? 'חום בבקתה.' : 'עוד קצת יחד.'}</h2>
        <div class="dt-controls dt-board-bar">${selectDays(day, 'data-album-day aria-label="יום באלבום"')}${button('הוספה לעמוד', 'boardadd', 'accent')}</div>
-       <div class="dt-page-content dt-board-content">
-         <div class="dt-board" data-board="${esc(day)}" role="group" aria-label="עמוד האלבום של יום ${esc(day)}. אפשר לגרור כל פריט כדי לסדר את העמוד.">${items.map(it => itemHTML(day, it)).join('')}${items.length ? '' : '<p class="dt-board-empty">העמוד ריק.<br>הוסיפו מדבקה, טקסט, רשימה או תמונה.</p>'}</div>
-         <div class="dt-board-tools" data-board-tools>${boardTools(day)}</div></div>
-       <div class="dt-controls">${button('כל המדבקות', 'goto:18', 'secondary')}${button('הוספת תמונה', 'goto:14', 'secondary')}</div>`, '', 'MEMORIES / ' + day);
+       <div class="dt-page-content dt-board-content"><div class="dt-board-layout">
+         <div class="dt-board" data-board="${esc(day)}" data-bpage="${pg.id}" role="group" aria-label="עמוד ${i + 1} מתוך ${count} באלבום של יום ${esc(day)}. אפשר לגרור כל פריט כדי לסדר את העמוד.">${items.map(it => itemHTML(day, it)).join('')}${items.length ? '' : `<p class="dt-board-empty">${empty}</p>`}</div>
+         <div class="dt-board-tools" data-board-tools>${boardTools(day)}</div></div></div>
+       <div class="dt-controls dt-board-more">${button('כל המדבקות', 'goto:18', 'secondary')}${button('הוספת תמונה', 'goto:14', 'secondary')}</div>`, '', 'MEMORIES / ' + day);
+  }
+  /* A small picture of a page in a look, with the page's own photos: the family sees the result before choosing it. */
+  function miniPage(pg, style) {
+    const pics = pagePhotos(pg), byId = new Map(pics.map(it => [it.id, it]));
+    const spots = style === 'free' || !Layout ? pics : layoutOf(pg, style, style === pg.style ? pg.v || 0 : 0);
+    return `<span class="dt-mini" aria-hidden="true">${spots.map(s => {
+      const p = photos.find(x => x.id === byId.get(s.id)?.ref);
+      return `<i class="${s.frame === 'thin' ? 'thin' : 'pol'}" style="left:${(s.x * 100).toFixed(1)}%;top:${(s.y * 100).toFixed(1)}%;width:${(s.w * 100).toFixed(1)}%;--r:${s.r || 0}deg;--a:${s.a || .8}">${p ? `<img src="${p.url}" alt="" draggable="false">` : '<b></b>'}</i>`;
+    }).join('') || '<em>עוד אין תמונות</em>'}</span>`;
+  }
+  let designAll = false;
+  function designMarkup(day) {
+    const b = dayBoard(day), i = pageIndex(day), pg = b.pages[i], n = pagePhotos(pg).length;
+    const card = style => `<button type="button" class="dt-style-card" role="radio" aria-checked="${pg.style === style}" data-action="pagestyle:${style}">
+      ${miniPage(pg, style)}<strong>${STYLE_NAMES[style]}</strong><span>${STYLE_HINTS[style]}</span></button>`;
+    return `<h2>עיצוב העמוד</h2><p class="dt-small">עמוד ${i + 1} מתוך ${b.pages.length} של יום ${esc(day)}${n ? ' · ' + photoCount(n) : ''}. בוחרים, והעמוד מסתדר מעצמו.</p>
+      <div class="dt-style-grid" role="radiogroup" aria-label="העיצוב של העמוד">${PAGE_STYLES.map(card).join('')}</div>
+      ${b.pages.length > 1 ? `<label class="dt-preference"><input type="checkbox" data-style-all ${designAll ? 'checked' : ''}>אותו עיצוב לכל ${b.pages.length} העמודים של יום ${esc(day)}</label>` : ''}
+      <div class="dt-controls">${button('סיום', 'close', 'accent')}</div>`;
+  }
+  const designDialog = day => openDialog(`<div data-design>${designMarkup(day)}</div>`);
+  /* The day's pages side by side: pick photos, then "move here" on the page they should go to. */
+  let orgSel = new Set(), orgSure = false;
+  function organizerMarkup(day) {
+    const b = dayBoard(day), now = pageIndex(day);
+    orgSel = new Set([...orgSel].filter(id => pageOfItem(day, id)));
+    const total = b.pages.reduce((sum, pg) => sum + pagePhotos(pg).length, 0), picked = orgSel.size;
+    const page = (pg, i) => {
+      const pics = pagePhotos(pg), here = picked && [...orgSel].some(id => !pg.items.some(it => it.id === id));
+      return `<section class="dt-org-page${i === now ? ' current' : ''}" aria-label="עמוד ${i + 1}">
+        <header><b>עמוד ${i + 1}</b><span>${pics.length ? photoCount(pics.length) : 'בלי תמונות'} · ${STYLE_NAMES[pg.style]}</span>
+          ${here ? `<button type="button" class="dt-org-here" data-action="orgmove:${pg.id}">העברה לכאן</button>` : ''}
+          ${!pg.items.length && b.pages.length > 1 ? `<button type="button" class="dt-org-del" data-action="orgdel:${pg.id}">מחיקת העמוד</button>` : ''}</header>
+        <div class="dt-org-grid">${pics.map((it, k) => {
+          const p = photos.find(x => x.id === it.ref), on = orgSel.has(it.id);
+          return `<button type="button" class="dt-org-photo" data-action="orgpick:${it.id}" aria-pressed="${on}" aria-label="תמונה ${k + 1} בעמוד ${i + 1}${on ? ', נבחרה' : ''}">${p ? `<img src="${p.url}" alt="" draggable="false">` : ''}</button>`;
+        }).join('')}</div></section>`;
+    };
+    const pages = evenSizes(total || 1, b.per).length;
+    return `<h2>כל העמודים של יום ${esc(day)}</h2>
+      <p class="dt-small">${photoCount(total)} ב־${b.pages.length === 1 ? 'עמוד אחד' : b.pages.length + ' עמודים'}. נגעו בתמונות כדי לבחור אותן, ואז ב״העברה לכאן״ בעמוד שאליו הן עוברות.</p>
+      <p class="dt-org-count" role="status" tabindex="-1" data-repaint-focus>${picked ? (picked === 1 ? 'נבחרה תמונה אחת' : `נבחרו ${picked} תמונות`) : ''}</p>
+      <div class="dt-org-pages dt-picker-scroll" data-org-scroll>${b.pages.map(page).join('')}
+        <section class="dt-org-page dt-org-new" aria-label="עמוד חדש"><header><b>עמוד חדש</b><span>בסוף היום</span>${picked ? '<button type="button" class="dt-org-here" data-action="orgmove:new">העברה לכאן</button>' : ''}</header></section></div>
+      <details class="dt-org-auto" data-org-auto${orgSure ? ' open' : ''}><summary>חלוקה אוטומטית מחדש</summary>
+        <fieldset class="dt-field"><legend>כמה תמונות בכל עמוד?</legend><div class="dt-seg">${[1, 2, 3, 4, 5, 6].map(k => `<label><input type="radio" name="per" value="${k}" data-org-per ${b.per === k ? 'checked' : ''}><span>${k}</span></label>`).join('')}</div></fieldset>
+        <fieldset class="dt-field"><legend>איך העמודים ייראו?</legend><div class="dt-seg dt-seg-words">${PAGE_PLANS.map(k => `<label><input type="radio" name="plan" value="${k}" data-org-plan ${b.plan === k ? 'checked' : ''}><span>${STYLE_NAMES[k]}</span></label>`).join('')}</div></fieldset>
+        <p class="dt-small">״מתחלף״ מחליף עיצוב מעמוד לעמוד: תמונה מובילה, קולאז׳ ופסיפס. גם תמונות חדשות ימשיכו כך.</p>
+        ${orgSure ? `<p class="dt-org-sure">${total === 1 ? 'התמונה תעבור לעמוד הראשון' : `כל ${total} התמונות יחולקו מחדש, לפי הסדר, ב־${pages === 1 ? 'עמוד אחד' : pages + ' עמודים'}`}. סידור שעשיתם ביד יוחלף; מדבקות וטקסטים נשארים בעמודים שלהם.</p>
+          <div class="dt-controls">${button('ביטול', 'orgsure:no', 'secondary')}${button('כן, לחלק מחדש', 'orgauto', 'accent')}</div>`
+          : `<div class="dt-controls">${button('לחלק ולסדר מחדש', 'orgsure:yes', 'secondary')}</div>`}
+      </details>
+      <div class="dt-controls">${button('סיום', 'close', 'accent')}</div>`;
+  }
+  const organizer = day => openDialog(`<div data-organizer>${organizerMarkup(day)}</div>`);
+  /* Repaints an open dialog in place: its scroll position and the focused button stay where they were. */
+  function repaintDialog(selector, markup) {
+    const host = $('dt-overlay').querySelector(selector);
+    if (!host) return;
+    const scroller = host.querySelector('[data-org-scroll]'), top = scroller ? scroller.scrollTop : 0;
+    const focus = document.activeElement, key = focus && host.contains(focus) ? focus.dataset.action : null;
+    host.innerHTML = markup;
+    const again = host.querySelector('[data-org-scroll]');
+    if (again) again.scrollTop = top;
+    const back = key && host.querySelector(`[data-action="${CSS.escape(key)}"]`);
+    if (back) back.focus({preventScroll:true});
+    else if (key) host.querySelector('[data-repaint-focus]')?.focus({preventScroll:true});
   }
 
   /* The sticker picker is used on its own page and inside the "add to page" dialog. */
   function stickerPicker() {
-    const day = state.albumDay, count = id => boardOf(day).items.filter(i => i.kind === 'sticker' && i.ref === id).length;
+    const day = state.albumDay, pg = curPage(day), count = id => pg.items.filter(i => i.kind === 'sticker' && i.ref === id).length;
     return `<div class="dt-chips" role="group" aria-label="סינון מדבקות">${stickerGroups.map(g => `<button type="button" data-action="stickerfilter:${g.id}" aria-pressed="${stickerFilter === g.id}">${g.name}</button>`).join('')}</div>
       <div class="dt-sticker-grid">${stickerCatalog.filter(s => stickerFilter === 'all' || s.group === stickerFilter).map(s => {
         const c = count(s.id);
@@ -503,10 +772,10 @@
         <div class="dt-controls">${button('ביטול', 'close', 'secondary')}<button class="dt-button accent" type="submit">${it ? 'שמירה' : 'הוספה לעמוד'}</button></div></form>`);
   }
   function journalDialog() {
-    const day = state.albumDay, b = boardOf(day);
-    const notes = state.notes.filter(x => !b.items.some(i => i.kind === 'note' && i.ref === x.id));
-    const pics = photos.filter(p => p.day === day && !b.items.some(i => i.kind === 'photo' && i.ref === p.id));
-    openDialog(`<h2>מהיומן ומהתמונות</h2><p class="dt-small">פתקים ותמונות שלא נמצאים כרגע על העמוד של יום ${esc(day)}.</p>
+    const day = state.albumDay, all = dayItems(day);
+    const notes = state.notes.filter(x => !all.some(i => i.kind === 'note' && i.ref === x.id));
+    const pics = photos.filter(p => p.day === day && !all.some(i => i.kind === 'photo' && i.ref === p.id));
+    openDialog(`<h2>מהיומן ומהתמונות</h2><p class="dt-small">פתקים ותמונות שלא נמצאים באף עמוד של יום ${esc(day)}. מה שתוסיפו ייכנס לעמוד ${pageIndex(day) + 1}.</p>
       <div class="dt-picker-scroll">${notes.map(x => `<div class="dt-add-row"><span><b>${esc(x.day)} · ${esc(x.type)}</b>${esc(x.text.slice(0, 90))}</span><button type="button" data-action="addnote:${x.id}">הוספה</button></div>`).join('')}
       ${pics.map(p => `<div class="dt-add-row"><span><img src="${p.url}" alt="" class="dt-add-thumb"><b>תמונה מיום ${esc(p.day)}</b></span><button type="button" data-action="addphoto:${p.id}">הוספה</button></div>`).join('')}
       ${notes.length || pics.length ? '' : '<p class="dt-empty-line">אין כרגע פתקים או תמונות להוסיף. כתבו רגע ביומן או הוסיפו תמונה, והם יופיעו כאן ובעמוד.</p>'}</div>
@@ -533,17 +802,32 @@
     const tools = currentSpread?.querySelector('[data-board-tools]');
     if (tools) tools.innerHTML = boardTools(day);
   }
+  /* Moving, turning or resizing a photo by hand makes its page the family's own: it stops arranging itself. */
+  function touchPhoto(day, it) {
+    const pg = curPage(day);
+    if (it.kind !== 'photo' || pg.style === 'free' || pg.touched) return;
+    pg.touched = true;
+    const look = currentSpread?.querySelector('[data-pager-look]');
+    if (look) look.textContent = pagerLook(pg);
+    if (!boardSel) { const tools = currentSpread?.querySelector('[data-board-tools]'); if (tools) tools.innerHTML = boardTools(day); }
+  }
   function changeItem(day, it, act, args) {
+    const pg = curPage(day);
     if (act === 'itemsize') it.w = clamp(it.w * (args[0] === '+' ? 1.15 : 1 / 1.15), .08, .95);
     else if (act === 'itemrot') it.r = Math.round((it.r + (args[0] === '+' ? 10 : -10)) * 10) / 10;
     else if (act === 'itemflip') it.flip = !it.flip;
-    else if (act === 'itemfront') it.z = topZ(day) + 1;
-    else if (act === 'itemback') it.z = boardOf(day).items.reduce((m, i) => Math.min(m, i.z || 0), 1) - 1;
+    else if (act === 'itemfront') it.z = topZ(pg) + 1;
+    else if (act === 'itemback') it.z = pg.items.reduce((m, i) => Math.min(m, i.z || 0), 1) - 1;
+    if (act === 'itemsize' || act === 'itemrot') touchPhoto(day, it);
     save(); paintItem(day, it);
   }
   function removeItem(day, id) {
-    const b = boardOf(day);
-    b.items = b.items.filter(i => i.id !== id);
+    const pg = pageOfItem(day, id);
+    if (!pg) return;
+    const it = pg.items.find(i => i.id === id);
+    pg.items = pg.items.filter(i => i.id !== id);
+    if (it?.kind === 'photo' && autoPage(pg)) arrange(pg);         // the others close the gap
+    else if (it && isCard(it)) reflow(pg);
     if (boardSel === id) boardSel = null;
     save(); refresh();
   }
@@ -597,7 +881,7 @@
     const up = e => {
       if (!pts.delete(e.pointerId)) return;
       const g = boardGesture;
-      if (pts.size === 0) { boardGesture = null; if (g && g.moved) save(); }
+      if (pts.size === 0) { boardGesture = null; if (g && g.moved) { touchPhoto(g.day, g.it); save(); } }
       else if (g) {                                   // one finger lifted from a pinch: carry on dragging with the other
         const [id, p] = [...pts.entries()][0];
         Object.assign(g, {mode:'move', px:p.x, py:p.y, x0:g.it.x, y0:g.it.y}); void id;
@@ -626,6 +910,7 @@
     else if (e.key === 'Enter' || e.key === ' ') { selectItem(day, boardSel === it.id ? null : it.id); itemEl(day, it.id)?.focus({preventScroll:true}); return true; }
     else return false;
     if (boardSel !== it.id) selectItem(day, it.id);
+    touchPhoto(day, it);
     save(); paintItem(day, it);
     return true;
   }
@@ -639,12 +924,72 @@
       boardSel = it.id; save(); repaintPickers(); refresh(); announce('המדבקה נוספה לעמוד של יום ' + day + '. אפשר לגרור אותה באלבום.');
     }
     else if (action === 'stickerremove') {
-      const ref = args.join(':'), mine = boardOf(day).items.filter(i => i.kind === 'sticker' && i.ref === ref).sort((p, q) => q.z - p.z)[0];
+      const ref = args.join(':'), mine = curPage(day).items.filter(i => i.kind === 'sticker' && i.ref === ref).sort((p, q) => q.z - p.z)[0];
       if (mine) { removeItem(day, mine.id); repaintPickers(); announce('מדבקה אחת הוסרה מהעמוד. היא נשארת בערכה.'); }
     }
     else if (action === 'addnote' || action === 'addphoto') {
       const id = args.join(':'), kind = action === 'addnote' ? 'note' : 'photo';
-      if (!boardOf(day).items.some(i => i.kind === kind && i.ref === id)) { const it = addItem(day, {kind, ref:id}); boardSel = it.id; save(); refresh(); journalDialog(); announce('נוסף לעמוד'); }
+      if (!dayItems(day).some(i => i.kind === kind && i.ref === id)) {
+        const pg = curPage(day), it = kind === 'photo' ? putPhoto(day, pg, id) : addItem(day, {kind, ref:id}, pg);
+        reflow(pg);
+        boardSel = it.id; save(); refresh(); journalDialog(); announce('נוסף לעמוד ' + (pageIndex(day) + 1));
+      }
+    }
+    else if (action === 'apage') {
+      const b = dayBoard(day), i = pageIndex(day);
+      if (args[0] === 'prev') showPage(day, i - 1);
+      else if (args[0] === 'next') showPage(day, i + 1);
+      else if (args[0] === 'new') { b.pages.splice(i + 1, 0, newPage(styleFor(b.plan, i + 1))); showPage(day, i + 1); }
+      boardSel = null; save(); refresh();
+      const now = pageIndex(day);
+      announce(args[0] === 'new' ? `נוסף עמוד ${now + 1} ביום ${day}` : `עמוד ${now + 1} מתוך ${b.pages.length}`);
+      if (!currentSpread.querySelector('.dt-pager :focus')) currentSpread.querySelector(`.dt-pager [data-action="apage:${args[0] === 'prev' ? 'prev' : 'next'}"]:not(:disabled)`)?.focus({preventScroll:true});
+    }
+    else if (action === 'pagedesign') { designAll = false; designDialog(day); }
+    else if (action === 'pagestyle') {
+      const b = dayBoard(day), style = PAGE_STYLES.includes(args[0]) ? args[0] : 'collage';
+      designAll = !!$('dt-overlay').querySelector('[data-style-all]:checked');
+      const pages = designAll ? b.pages : [curPage(day)];
+      pages.forEach(pg => { if (pg.style !== style) pg.v = 0; pg.style = style; arrange(pg, true); });
+      if (designAll && style !== 'free') b.plan = style;
+      boardSel = null; save(); refresh();
+      repaintDialog('[data-design]', designMarkup(day));
+      announce(style === 'free' ? 'העמוד לא יסתדר מעצמו: אתם מסדרים אותו' : `${designAll ? 'כל העמודים עוצבו' : 'העמוד עוצב'} ב${STYLE_NAMES[style]}`);
+    }
+    else if (action === 'pagevariant') {
+      const pg = curPage(day);
+      if (pg.touched) arrange(pg, true);
+      else { pg.v = ((pg.v || 0) + 1) % Math.max(1, Layout ? Layout.variants(pagePhotos(pg).map(it => ({aspect:photoAspect(it.ref)})), pg.style) : 1); arrange(pg, true); }
+      boardSel = null; save(); refresh(); announce('העמוד סודר מחדש');
+    }
+    else if (action === 'pagedelete') {
+      const b = dayBoard(day), i = pageIndex(day);
+      if (b.pages.length > 1 && !b.pages[i].items.length) { b.pages.splice(i, 1); showPage(day, Math.min(i, b.pages.length - 1)); save(); refresh(); announce('העמוד הריק נמחק'); }
+    }
+    else if (action === 'pageorg') { orgSel = new Set(); orgSure = false; organizer(day); }
+    else if (action === 'photomove') { if (boardSel && findItem(day, boardSel)?.kind === 'photo') { orgSel = new Set([boardSel]); orgSure = false; organizer(day); } }
+    else if (action === 'photomain') {
+      const pg = curPage(day), it = boardSel && findItem(day, boardSel);
+      if (it?.kind === 'photo') { pg.items = [it, ...pg.items.filter(x => x !== it)]; arrange(pg, true); save(); refresh(); announce('זו עכשיו התמונה הראשית בעמוד'); }
+    }
+    else if (action === 'orgpick') { const id = args.join(':'); if (orgSel.has(id)) orgSel.delete(id); else orgSel.add(id); repaintDialog('[data-organizer]', organizerMarkup(day)); }
+    else if (action === 'orgmove') {
+      const done = movePhotos(day, [...orgSel], args.join(':'));
+      orgSel = new Set(); boardSel = null;
+      if (done) { save(); refresh(); announce(`${done.moved === 1 ? 'התמונה עברה' : done.moved + ' תמונות עברו'} לעמוד ${done.page + 1}${done.emptied ? ' · עמוד שהתרוקן הוסר' : ''}`); }
+      repaintDialog('[data-organizer]', organizerMarkup(day));
+    }
+    else if (action === 'orgdel') {
+      const b = dayBoard(day), pg = b.pages.find(x => x.id === args.join(':'));
+      if (pg && !pg.items.length && b.pages.length > 1) { const cur = curPage(day); b.pages = b.pages.filter(x => x !== pg); showPage(day, Math.max(0, b.pages.indexOf(cur))); save(); refresh(); announce('העמוד הריק נמחק'); }
+      repaintDialog('[data-organizer]', organizerMarkup(day));
+    }
+    else if (action === 'orgsure') { orgSure = args[0] === 'yes'; repaintDialog('[data-organizer]', organizerMarkup(day)); if (orgSure) $('dt-overlay').querySelector('[data-action="orgauto"]')?.focus(); }
+    else if (action === 'orgauto') {
+      const pages = redistribute(day);
+      orgSure = false; orgSel = new Set(); boardSel = null; save(); refresh();
+      repaintDialog('[data-organizer]', organizerMarkup(day));
+      announce(`התמונות חולקו ל־${pages === 1 ? 'עמוד אחד' : pages + ' עמודים'} וסודרו`);
     }
     else if (action === 'itemedit') { const it = boardSel && findItem(day, boardSel); if (it) (it.kind === 'text' ? textDialog : listDialog)(it); }
     else if (action === 'itemremove') { if (boardSel) { removeItem(day, boardSel); announce('הפריט הוסר מהעמוד'); } }
@@ -659,14 +1004,16 @@
     if (f.dataset.form === 'boardtext') {
       const text = String(values.get('text') || '').trim();
       if (!text) return;
-      if (it) { it.text = text; it.style = values.get('style'); boardSel = it.id; }
+      if (it) { it.text = text; it.style = values.get('style'); boardSel = it.id; cardHeights.delete(it.id); }
       else boardSel = addItem(day, {kind:'text', text, style:String(values.get('style') || 'note')}).id;
+      reflow(curPage(day));
       announce(it ? 'הטקסט עודכן' : 'הטקסט נוסף לעמוד');
     } else {
       const ids = values.getAll('pick'), key = String(values.get('list'));
       if (!ids.length) { announce('לא נבחרו פריטים'); return; }
-      if (it) { it.ref = key; it.ids = ids; boardSel = it.id; }
+      if (it) { it.ref = key; it.ids = ids; boardSel = it.id; cardHeights.delete(it.id); }
       else boardSel = addItem(day, {kind:'list', ref:key, ids}).id;
+      reflow(curPage(day));
       announce(it ? 'הרשימה עודכנה' : 'הרשימה נוספה לעמוד');
     }
     save(); closeDialog(); refresh();
@@ -739,7 +1086,7 @@
     const b = spreadBase(cursor), ch = chapters[chapterOf(cursor)].name;
     $('dt-pagestatus').textContent = ch + ' · ' + (single ? `עמוד ${b + 1} מתוך ${PAGE_COUNT}` : `עמודים ${b + 1}–${b + 2} מתוך ${PAGE_COUNT}`);
   }
-  function commitSpread(el) { $('dt-stage').replaceChildren(el); currentSpread = el; updateChrome(); mountMaps(); }
+  function commitSpread(el) { $('dt-stage').replaceChildren(el); currentSpread = el; updateChrome(); mountMaps(); measureCards(); }
   const captureDraft = () => {
     const f = root.querySelector('#dt-note-form');
     if (f) { state.draft = {text:f.elements.text.value, day:f.elements.day.value, type:f.elements.type.value}; save(); }
@@ -1391,6 +1738,15 @@
       tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
     });
   }
+  async function photoSize(blob) {
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      return img.naturalWidth && img.naturalHeight ? {w:img.naturalWidth, h:img.naturalHeight} : null;
+    } catch { return null; } finally { URL.revokeObjectURL(url); }
+  }
   async function loadPhotos() {
     try {
       const db = await openDB();
@@ -1398,6 +1754,11 @@
         const req = db.transaction('photos', 'readonly').objectStore('photos').getAll();
         req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
       });
+      // photos kept before 2.1 have no size on record; the album lays pages out by shape, so measure them once
+      for (const rec of data.filter(r => r.file && !(r.w > 0 && r.h > 0))) {
+        const size = await photoSize(rec.file);
+        if (size) { rec.w = size.w; rec.h = size.h; photoWrite('put', rec).catch(() => {}); }
+      }
       photos = data.map(p => ({...p, persisted:true, url:URL.createObjectURL(p.file)}));
       photosReady = true;
       if (busy) layoutDirty = true; else if (cursor >= 14 && cursor <= 17) refresh();
@@ -1518,7 +1879,7 @@
     ev = ev || {};
     if (ev.type === 'busy') photoStatus(ev.total > 1 ? `מכינים את התמונות… ${Math.min(ev.done + 1, ev.total)} מתוך ${ev.total}` : 'מכינים את התמונה…');
     else if (ev.type === 'ready') { nativeFailed += ev.failed || 0; pullNativePhotos(); }
-    else if (ev.type === 'cancelled') photoStatus('');
+    else if (ev.type === 'cancelled') { photoStatus(''); albumTarget = null; }
     else if (ev.type === 'nocamera') { photoStatus('לא נמצאה בטלפון אפליקציית מצלמה'); announce('לא נמצאה בטלפון אפליקציית מצלמה'); }
     else if (ev.type === 'nopicker') { photoStatus('לא נמצא בטלפון בוחר תמונות'); announce('לא נמצא בטלפון בוחר תמונות'); }
   };
@@ -1551,25 +1912,27 @@
   }
   function photoDialog() {
     const day = state.albumDay;
-    openDialog(`<div data-photo-dialog><h2>תמונה לעמוד</h2><p class="dt-small">התמונה תיכנס לעמוד של יום ${esc(day)} ולתמונות שלכם. אפשר להזיז ולסובב אותה אחר כך.</p>
+    albumTarget = {day, page:curPage(day).id, until:Date.now() + 10 * 60000};
+    openDialog(`<div data-photo-dialog><h2>תמונות לעמוד</h2><p class="dt-small">התמונות ייכנסו לעמוד ${pageIndex(day) + 1} של יום ${esc(day)}, ומה שלא נכנס יפתח עמודים חדשים אחריו. העמוד מסתדר מעצמו, ואפשר להזיז הכול אחר כך.</p>
       ${photoButtons(day, 'album')}<p class="dt-small dt-photo-status" role="status" data-photo-status></p>
       <div class="dt-controls">${button('סגירה', 'close', 'secondary')}</div></div>`);
   }
 
   /* ───────────── Booklet: export the book as a designed A5 PDF ───────────── */
   const coverText = {eyebrow:'A WEEKEND IN THE NORTH', headline:['גשם בדרך.', 'חום בבקתה.'], credit:'סטיב, רוני ורות · דצמבר 2026'};
-  /* The album pages as the family arranged them: everything resolved to plain data the booklet can draw. */
+  /* The album pages as the family arranged them, one booklet page each (empty ones left out): plain data the booklet can draw. */
   function bookletBoard(day) {
     syncBoard(day);
-    return boardOf(day).items.slice().sort((p, q) => p.z - q.z).map(it => {
+    const pages = dayBoard(day).pages.map(pg => pg.items.slice().sort((p, q) => p.z - q.z).map(it => {
       const base = {kind:it.kind, x:it.x, y:it.y, w:it.w, r:it.r, flip:!!it.flip};
       if (it.kind === 'sticker') { const s = stickerById[it.ref]; return s ? {...base, src:s.src || '', sprite:s.sprite ? s.index : -1, ratio:s.ratio} : null; }
-      if (it.kind === 'photo') { const p = photos.find(x => x.id === it.ref); return p ? {...base, url:p.url, caption:day} : null; }
+      if (it.kind === 'photo') { const p = photos.find(x => x.id === it.ref); return p ? {...base, url:p.url, caption:day, a:it.a || .8, frame:it.frame === 'thin' ? 'thin' : 'pol', tape:it.tape || 0} : null; }
       if (it.kind === 'note') { const n = state.notes.find(x => x.id === it.ref); return n ? {...base, title:n.type, text:n.text} : null; }
       if (it.kind === 'text') return {...base, style:textStyles[it.style] ? it.style : 'note', text:String(it.text || '').slice(0, 600)};
       const rows = (state.lists[it.ref] || []).filter(x => (it.ids || []).includes(x.id)).map(x => ({text:x.text, done:!!x.done}));
       return {...base, title:listNames[it.ref] || 'רשימה', rows};
-    }).filter(Boolean);
+    }).filter(Boolean)).filter(items => items.length);
+    return pages.length ? pages : [[]];
   }
   function bookletContent() {
     const r = routeState.data, amount = i => state.servings[i] || 2;
@@ -1847,6 +2210,7 @@
     else if (action === 'photopick' || action === 'photoshot') {
       const where = args[args.length - 1];
       const day = where === 'page' ? (root.querySelector('[data-upload-day]')?.value || state.albumDay) : state.albumDay;
+      if (where === 'page') albumTarget = null;
       startNativePhotos(action === 'photoshot' ? 'shot' : 'pick', days.includes(day) ? day : state.albumDay);
     }
     else if (action === 'syscheck') systemCheck();
@@ -1868,10 +2232,18 @@
     else if (t.hasAttribute('data-upload-day')) { state.albumDay = t.value; boardSel = null; save(); }
     else if (t.hasAttribute('data-album-day')) { state.albumDay = t.value; boardSel = null; save(); refresh(); repaintPickers(); }
     else if (t.hasAttribute('data-list-pick')) { const rows = root.querySelector('[data-list-rows]'); if (rows) rows.innerHTML = pickRows(t.value, null); }
+    else if (t.hasAttribute('data-org-per') || t.hasAttribute('data-org-plan')) {
+      const b = dayBoard(state.albumDay);
+      if (t.hasAttribute('data-org-per')) b.per = clamp(Number(t.value) || DEFAULT_PER, 1, 6); else if (PAGE_PLANS.includes(t.value)) b.plan = t.value;
+      save();
+      if (orgSure) repaintDialog('[data-organizer]', organizerMarkup(state.albumDay));
+    }
+    else if (t.hasAttribute('data-style-all')) designAll = t.checked;
     else if (t.hasAttribute('data-quiet')) { state.quiet = t.checked; save(); announce(state.quiet || reduced.matches ? 'הדפים יתחלפו בלי תנועה' : 'הדפדוף התלת־ממדי פעיל'); }
     else if (t.hasAttribute('data-photo-input')) {
       const files = [...t.files];
-      const day = t.closest('[data-photo-dialog]') ? t.dataset.day : (root.querySelector('[data-upload-day]')?.value || t.dataset.day);
+      const fromAlbum = !!t.closest('[data-photo-dialog]'), day = fromAlbum ? t.dataset.day : (root.querySelector('[data-upload-day]')?.value || t.dataset.day);
+      if (!fromAlbum) albumTarget = null;
       t.value = '';   // choosing the same picture again still counts
       if (files.length) importPhotos(files, days.includes(day) ? day : state.albumDay);
     }

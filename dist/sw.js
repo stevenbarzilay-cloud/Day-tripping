@@ -8,10 +8,10 @@
    tiles you actually viewed are kept (never downloaded in bulk), and never more than TILE_LIMIT.
    Route, search and nearby-place requests are never stored. */
 'use strict';
-const VERSION = 'dt-shell-v3';
+const VERSION = 'dt-shell-v4';
 const TILES = 'dt-tiles-v1';
 const TILE_LIMIT = 500;
-const SHELL = ['./', 'index.html', 'style.css', 'paper.js', 'geo.js', 'map.js', 'booklet.js', 'app.js', 'manifest.webmanifest',
+const SHELL = ['./', 'index.html', 'style.css', 'paper.js', 'geo.js', 'map.js', 'booklet.js', 'album-layout.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'assets/journey.webp', 'assets/kitchen.webp', 'assets/stickers.webp', 'assets/stickers2/01-steve-coffee.webp', 'assets/stickers2/02-roni-map.webp', 'assets/stickers2/03-ruth-puddle.webp', 'assets/stickers2/04-family-umbrella.webp', 'assets/stickers2/05-steve-ruth-pancakes.webp', 'assets/stickers2/06-roni-ruth-story.webp', 'assets/stickers2/07-weekend-suitcase.webp', 'assets/stickers2/08-cocoa-for-three.webp', 'assets/stickers2/09-mushroom-pasta.webp', 'assets/stickers2/10-rain-boots.webp', 'assets/stickers2/11-mountain-matchbox.webp', 'assets/stickers2/12-little-art-kit.webp', 'assets/paper-grain.png', 'assets/noto-hebrew.woff', 'assets/noto-serif-hebrew.woff'];
 const isTile = url => /\/\d{1,2}\/\d+\/\d+\.(png|jpe?g|webp)(\?|$)/.test(url.pathname);
