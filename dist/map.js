@@ -743,6 +743,6 @@
     create, snapshot, fitView, renderStill,
     still: key => (stills[key] && stills[key].url) || '',
     instance: key => instances.get(key) || null,
-    paint
+    paint, drawCamper
   });
 }());

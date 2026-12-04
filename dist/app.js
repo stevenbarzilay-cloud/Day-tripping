@@ -67,7 +67,7 @@
   const clampPage = n => Math.max(0, Math.min(LAST, Number(n) || 0));
   let single = !spreadQuery.matches;
   let cursor = clampPage(state.cursor);
-  let busy = false, pending = null, layoutDirty = false, printMode = false;
+  let busy = false, pending = null, layoutDirty = false, exporting = null, lastPdfUrl = '';
   let packGroup = 'pack', shoppingGroup = 'grocery', recipeMode = {}, photos = [];
   let currentSpread = null, announceTimer, dbPromise = null, dialogReturn = null, suppressClickUntil = 0;
 
@@ -127,8 +127,8 @@
   }
   function folio(n, label) {
     const left = !single && n % 2 === 1;
-    const prevBtn = !printMode && (single || !left) ? turnButton('prev', n) : '';
-    const nextBtn = !printMode && (single || left) ? turnButton('next', n) : '';
+    const prevBtn = single || !left ? turnButton('prev', n) : '';
+    const nextBtn = single || left ? turnButton('next', n) : '';
     return `<div class="dt-page-folio ${left ? 'dt-folio-left' : ''}">${prevBtn}<span class="dt-folio-mid"><span class="dt-folio-label">DAYTRIPPING · ${label}</span><span class="dt-folio-num">${String(n + 1).padStart(2, '0')}<span class="dt-folio-of"> / ${PAGE_COUNT}</span></span><span class="dt-folio-warn">השמירה חסומה</span></span>${nextBtn}</div>`;
   }
   const wrap = (n, content, kind = '', label = 'THE LITTLE GETAWAY') =>
@@ -139,7 +139,7 @@
   function listRows(key) {
     return state.lists[key].map(item => `<label class="dt-check-row ${item.done ? 'completed' : ''}"><input type="checkbox" data-list="${key}" data-item="${item.id}" ${item.done ? 'checked' : ''}><span class="dt-check-text">${esc(item.text)}</span><span class="dt-complete-label">${item.done ? (key === 'grocery' || key === 'pharmacy' ? 'נקנה' : 'מוכן') : 'להשלים'}</span></label>`).join('');
   }
-  function listPage(n, key, printAll = false) {
+  function listPage(n, key) {
     const buying = n === 3, groups = buying ? [['grocery','סופר'],['pharmacy','סופר־פארם']] : [['pack','אריזה'],['morning','בבוקר']];
     const arr = state.lists[key], done = arr.filter(x => x.done).length;
     return wrap(n, eyebrow(buying ? 'THE SHOPPING PAGES' : 'BEFORE WE GO') +
@@ -148,11 +148,11 @@
        <div class="dt-controls dt-list-tabs">${groups.map(([k, t]) => `<button type="button" data-action="listgroup:${k}" aria-pressed="${key === k}">${t}</button>`).join('')}</div>
        <div class="dt-progress-row"><span>${groups.find(x => x[0] === key)[1]}</span><span>${done} מתוך ${arr.length}</span></div>
        <div class="dt-progress" role="progressbar" aria-label="השלמת הרשימה" aria-valuenow="${done}" aria-valuemin="0" aria-valuemax="${arr.length}"><span style="width:${done / (arr.length || 1) * 100}%"></span></div>
-       <div class="dt-page-content">${printAll ? groups.map(([k, t]) => `<h3>${t}</h3>${listRows(k)}`).join('') : listRows(key)}</div>
+       <div class="dt-page-content">${listRows(key)}</div>
        <form class="dt-inline-form" data-form="item" data-list="${key}"><input type="text" name="text" aria-label="פריט חדש" placeholder="להוסיף עוד משהו…" required maxlength="200"><button class="dt-button secondary" type="submit">הוספה</button></form>`,
       '', buying ? 'SHOPPING' : 'PACKING');
   }
-  function recipePage(n, index, printAll = false) {
+  function recipePage(n, index) {
     const r = recipes[index], amount = state.servings[index] || 2, mode = recipeMode[index] || 'ingredients';
     const ingr = r.ingredients.map(([name, qty, unit], j) => `<label class="dt-ingredient-row"><input type="checkbox" data-ingredient="${index}:${j}" ${state.ingredientChecks[index + ':' + j] ? 'checked' : ''}><span>${name}</span><b>${Number((qty * amount / 2).toFixed(2))} ${unit}</b></label>`).join('');
     const method = `<ol class="dt-method">${r.method.map(x => `<li>${x}</li>`).join('')}</ol><p class="dt-small">${r.tip}</p>`;
@@ -160,7 +160,7 @@
       `<div class="dt-recipe-head">${eyebrow('THE CABIN COOKBOOK / ' + String(index + 1).padStart(2, '0'))}<h2>${r.title}</h2>
          <div class="dt-recipe-meta"><span>${r.when} · ${r.time}</span><div class="dt-serving"><span>${amount} מנות</span><button type="button" data-action="serving:${index}:-2" aria-label="פחות מנות" ${amount === 2 ? 'disabled' : ''}>−</button><button type="button" data-action="serving:${index}:2" aria-label="יותר מנות" ${amount === 8 ? 'disabled' : ''}>+</button></div></div></div>
        <div class="dt-recipe-tabs"><button type="button" data-action="recipeview:${index}:ingredients" aria-pressed="${mode === 'ingredients'}">מצרכים</button><button type="button" data-action="recipeview:${index}:method" aria-pressed="${mode === 'method'}">איך מכינים</button></div>
-       <div class="dt-page-content">${printAll ? `<h3>מצרכים · ${amount} מנות</h3>${ingr}<h3>אופן ההכנה</h3>${method}` : mode === 'ingredients' ? ingr : method}</div>
+       <div class="dt-page-content">${mode === 'ingredients' ? ingr : method}</div>
        <div class="dt-recipe-foot">${button('מצרכים לקניות', 'recipebuy:' + index)}${button(index < 3 ? 'המתכון הבא' : 'לתוכן המתכונים', 'goto:' + (index < 3 ? n + 1 : 11), 'secondary')}</div>`,
       '', 'RECIPE ' + (index + 1));
   }
@@ -216,7 +216,7 @@
   }
   function routePage(n) {
     return wrap(n, `<div class="dt-route-head">${eyebrow('FROM HOME TO SOMEWHERE GOOD')}<h2>כל עצירה<br>היא חלק מהסיפור.</h2></div>
-       ${printMode ? '' : mapSlot('route', 'dt-map-route')}
+       ${mapSlot('route', 'dt-map-route')}
        <div class="dt-page-content"><p class="dt-route-summary" data-route-summary>${routeSummaryHTML()}</p><p class="dt-small dt-hint">נגעו בתחנה כדי לערוך אותה, להזיז או להסיר. בתחנה שנבחרה אפשר גם לגרור את הסימון במפה.</p><ol class="dt-stops">${state.stops.map((s, i) => stopRow(s, i, selectedId)).join('')}</ol>
          <div class="dt-addstop"><h3>להוסיף יעד</h3>${searchBlock()}
            <div class="dt-controls"><button type="button" class="dt-button secondary" data-action="addplace">סימון במפה</button><button type="button" class="dt-button secondary" data-action="locate" aria-pressed="${!!live}">${live ? 'הפסקת מעקב מיקום' : 'המיקום שלנו עכשיו'}</button></div>
@@ -265,7 +265,7 @@
   }
   function alertsPage(n) {
     return wrap(n, `<div class="dt-route-head">${eyebrow('GOOD TIMING / LITTLE DETOURS')}<h2>כשזה מתאים<br>לדרך שלנו.</h2></div>
-       ${printMode ? '' : mapSlot('suggest', 'dt-map-suggest')}
+       ${mapSlot('suggest', 'dt-map-suggest')}
        <div class="dt-page-content">${adviceCard()}
          <h3>מה לחפש בדרך?</h3>${[['pharmacy','בתי מרקחת'],['grocery','סופרים'],['play','פעילות מקורה לרות'],['breaks','קפה ופינוק']].map(([k, l]) => `<label class="dt-preference"><input type="checkbox" data-pref="${k}" ${state.prefs[k] ? 'checked' : ''}>${l}</label>`).join('')}
          <label class="dt-field"><span>סטייה רצויה · <b>${state.detour} דקות</b></span><input type="range" min="5" max="30" step="5" value="${state.detour}" data-detour aria-label="סטייה רצויה בדקות"></label>
@@ -304,12 +304,12 @@
          ${photos.length ? '' : `<div class="dt-empty"><span class="dt-empty-mark">02</span>כאן יופיעו התמונות שתבחרו.<br>האיורים בספר הם חלק מהעיצוב; הזיכרונות יהיו שלכם.</div>`}</div>
        <div class="dt-controls">${button('הוספת תמונות', 'goto:14', 'secondary')}${button('לאלבום', 'goto:17')}</div>`, '', 'PHOTOGRAPHS');
   }
-  function albumPage(n, day = state.albumDay, printAll = false) {
+  function albumPage(n, day = state.albumDay) {
     const list = photos.filter(p => p.day === day), notes = state.notes.filter(x => x.day === day);
     return wrap(n, eyebrow('THE FAMILY SCRAPBOOK') +
       `<h2>${day === 'שישי' ? 'בדרך צפונה.' : day === 'שבת' ? 'חום בבקתה.' : 'עוד קצת יחד.'}</h2>
        <div class="dt-controls">${selectDays(day, 'data-album-day aria-label="יום באלבום"')}</div>
-       <div class="dt-page-content">${list.length ? (printAll ? list : [list[0]]).map(p => `<figure class="dt-scrap-photo"><img src="${p.url}" alt="זיכרון שלכם מיום ${day}" data-action="zoom:${p.id}"><figcaption>${day} / רגע מהטיול שלנו</figcaption></figure>`).join('') : `<figure class="dt-scrap-photo"><div class="dt-photo-placeholder"><img src="${assets.journey}" alt=""><span>מקום לרגע שלכם</span></div><figcaption>התמונה הראשונה מהטיול תופיע כאן</figcaption></figure>`}
+       <div class="dt-page-content">${list.length ? [list[0]].map(p => `<figure class="dt-scrap-photo"><img src="${p.url}" alt="זיכרון שלכם מיום ${day}" data-action="zoom:${p.id}"><figcaption>${day} / רגע מהטיול שלנו</figcaption></figure>`).join('') : `<figure class="dt-scrap-photo"><div class="dt-photo-placeholder"><img src="${assets.journey}" alt=""><span>מקום לרגע שלכם</span></div><figcaption>התמונה הראשונה מהטיול תופיע כאן</figcaption></figure>`}
          <div class="dt-album-notes">${notes.length ? notes.map(note => `<p>${esc(note.text)}</p>`).join('') : 'הסיפור שלנו עוד נכתב.'}</div>
          <div class="dt-sticker-row">${(state.stickers[day] || []).map(i => sticker(i)).join('')}</div></div>
        <div class="dt-controls">${button('מדבקות לעמוד', 'goto:18', 'secondary')}${button('הוספת תמונה', 'goto:14', 'secondary')}</div>`, '', 'MEMORIES / ' + day);
@@ -330,19 +330,20 @@
          <div class="dt-settings"><h3>על הספר</h3>
            <label class="dt-preference"><input type="checkbox" data-quiet ${state.quiet ? 'checked' : ''}>דפדוף שקט, בלי תנועת דפים</label>
            ${reduced.matches ? '<p class="dt-small">המכשיר מבקש להפחית תנועה, ולכן הדפים מתחלפים בלי אנימציה.</p>' : ''}
-           <div class="dt-controls">${button('הדפסת ספר המסע', 'print', 'secondary')}</div>
+           <div class="dt-controls">${button('ייצוא ספרון ל־PDF', 'export', 'accent')}</div>
+           <p class="dt-small">ספרון A5 מעוצב: מסלול ומפה, רשימות, מתכונים, היומן והתמונות שלכם. הקובץ נוצר במכשיר ולא נשלח לשום מקום.</p>
            <p class="dt-small" data-save-state>${saveText()}</p>
            <p class="dt-small">האיורים מקוריים לעיצוב הספר. הם אינם צילומים של מקום האירוח.</p></div></div>`, '', 'CONTENTS');
   }
   function pageHTML(n) {
     if (n === 0) return `<article class="dt-page dt-photo-cover" data-page="0" aria-label="כריכת הספר"><img src="${assets.journey}" alt="איור נוף גשום, בקתה ודרך בין הגבעות"><div class="dt-cover-lettering"><div>${eyebrow('A WEEKEND IN THE NORTH')}<div class="dt-cover-title">Day<br>tripping.</div></div><div class="dt-cover-bottom"><h2>גשם בדרך.<br>חום בבקתה.</h2><p class="dt-small">סטיב, רוני ורות · דצמבר 2026</p><p class="dt-swipe-hint">${swipeIcon}החליקו על הדף כדי לדפדף</p></div></div>${folio(0, 'VOLUME ONE')}</article>`;
     if (n === 1) return contentsPage(n);
-    if (n === 2) return listPage(n, packGroup, printMode);
-    if (n === 3) return listPage(n, shoppingGroup, printMode);
+    if (n === 2) return listPage(n, packGroup);
+    if (n === 3) return listPage(n, shoppingGroup);
     if (n === 4) return routePage(n);
     if (n === 5) return alertsPage(n);
     if (n === 6) return wrap(n, `<span class="dt-ribbon" aria-hidden="true"></span><div class="dt-cook-title">${eyebrow('RECIPES FOR A LITTLE GETAWAY')}<h2>מטבח קטן.<br>תיאבון גדול.</h2><p class="dt-small">ארבעה מתכונים לחופשה איטית.<br>צמחוני, בלי בצל, עם מה שיש בבקתה.</p></div><img class="dt-kitchen-hero" src="${assets.kitchen}" alt="איור דפוס מקורי של פסטה, פטריות, שום וקפה על שולחן"><div class="dt-cover-actions"><span class="dt-small">קצת לבשל.<br>הרבה להיות יחד.</span>${button('למתכון הראשון', 'goto:7', 'accent')}</div>`, 'dt-cookbook-cover', 'THE CABIN COOKBOOK');
-    if (n >= 7 && n <= 10) return recipePage(n, n - 7, printMode);
+    if (n >= 7 && n <= 10) return recipePage(n, n - 7);
     if (n === 11) return wrap(n, eyebrow('GOOD FOOD / NO RUSH') +
       `<h2>ארבע סיבות<br>להישאר בפנים.</h2><p class="dt-lede">המתכונים נבנו לכיריים, סיר ומחבת. הכמויות מתעדכנות לפי מספר המנות שתבחרו.</p>
        <div class="dt-page-content"><div class="dt-contents-list">${recipes.map((r, i) => `<button type="button" data-action="goto:${i + 7}"><span>${r.titlePlain}</span><span>${r.time}</span></button>`).join('')}</div><div class="dt-line"></div>
@@ -353,7 +354,7 @@
     if (n === 14) return uploadPage(n);
     if (n === 15) return galleryPage(n);
     if (n === 16) return `<article class="dt-page dt-photo-cover" data-page="16" aria-label="עמוד 17"><img src="${assets.journey}" alt="איור נוף לעטיפת האלבום" style="object-position:70% 55%"><div class="dt-cover-lettering"><div>${eyebrow('OUR FIRST LITTLE VOLUME')}<h2 style="font-size:46px">הימים<br>שניקח<br>איתנו.</h2></div><div><p class="dt-small">תמונות, מילים ומזכרות מהדרך.</p><div class="dt-controls">${button('פותחים את האלבום', 'goto:17', 'accent')}</div></div></div>${folio(n, 'THE FAMILY SCRAPBOOK')}</article>`;
-    if (n === 17) return albumPage(n, state.albumDay, printMode);
+    if (n === 17) return albumPage(n, state.albumDay);
     if (n === 18) return stickersPage(n);
     return wrap(n, eyebrow('MORE LITTLE GETAWAYS TO COME') + `<h2 style="font-size:48px;margin-top:30px">לא סוף<br>הדרך.</h2><div style="flex:1;display:flex;align-items:center;justify-content:center"><span class="dt-sticker" role="img" aria-label="דגלון מסע מאויר" style="background-position:100% 100%;width:235px;height:235px"></span></div><p class="dt-lede">כרך ראשון.<br>עוד הרבה דפים למלא.</p><div class="dt-controls">${button('בחזרה להתחלה', 'goto:0', 'secondary')}</div>`, '', 'UNTIL NEXT TIME');
   }
@@ -532,6 +533,7 @@
     (overlay.querySelector('input[name],textarea,select') || overlay.querySelector('button'))?.focus();
   }
   function closeDialog() {
+    if (exporting) exporting.abort();
     const overlay = $('dt-overlay');
     overlay.hidden = true; overlay.replaceChildren();
     const back = dialogReturn?.isConnected ? dialogReturn : bookmarkNav.querySelector('[aria-current=page]');
@@ -888,19 +890,49 @@
     announce(added + (count ? (temporary ? ' · זמניות עד סגירת הדף' : ' ונשמרו במכשיר') : '') + (rejected ? ` · ${rejected} קבצים לא נתמכים או גדולים מדי` : ''));
   }
 
-  /* ───────────── Print: a real browser print view with every page's full content ───────────── */
-  function buildPrint() {
-    captureDraft();
-    const pages = [];
-    printMode = true;
+  /* ───────────── Booklet: export the book as a designed A5 PDF ───────────── */
+  const coverText = {eyebrow:'A WEEKEND IN THE NORTH', headline:['גשם בדרך.', 'חום בבקתה.'], credit:'סטיב, רוני ורות · דצמבר 2026'};
+  function bookletContent() {
+    const r = routeState.data, amount = i => state.servings[i] || 2;
+    const byDay = {};
+    days.forEach(d => { byDay[d] = photos.filter(p => p.day === d).map(p => ({url:p.url})); });
+    const map = MapKit ? () => MapKit.snapshot({data:{...mapData('booklet'), selectedId:null, us:null, suggestions:[]}, width:520, height:340, dpr:3}) : null;
+    return {
+      title:'Daytripping — הספר של הדרך', cover:coverText,
+      contentsLede:'יוצאים מהבית, עוצרים אצל איציק ובחומוס, וממשיכים אל סוף שבוע בגולן.',
+      days, map,
+      chapters:[{key:'route', name:'מסלול', hint:'מפה, תחנות וכמה זמן בדרך'}, {key:'lists', name:'רשימות', hint:'מה אורזים'}, {key:'shopping', name:'קניות', hint:'סופר וסופר־פארם'}, {key:'recipes', name:'מתכונים', hint:'ארבעה מתכונים לחופשה איטית'}, {key:'album', name:'היומן והאלבום', hint:'רגעים, תמונות ומדבקות'}],
+      stops:state.stops.map((s, i) => ({name:s.name, note:s.note, here:i === state.stage, past:i < state.stage, leg:legFor(i)})),
+      routeSummary:r ? `${Geo.km(r.distance)} · כ־${Geo.minutes(r.duration)} נסיעה${r.approx ? ' (הערכה בקו ישר)' : ''}` : '',
+      lists:state.lists,
+      recipes:recipes.map((x, i) => ({titleLines:x.title.split('<br>'), when:x.when, time:x.time, servings:amount(i),
+        ingredients:x.ingredients.map(([name, qty, unit]) => [name, Number((qty * amount(i) / 2).toFixed(2)) + ' ' + unit]), method:x.method, tip:x.tip})),
+      notes:state.notes, stickers:state.stickers, photos:byDay,
+      assets:{journey:assets.journey, kitchen:assets.kitchen, stickers:'assets/stickers.webp', grain:'assets/paper-grain.png'}
+    };
+  }
+  async function exportBooklet() {
+    if (exporting || !window.DaytrippingBooklet) return;
+    const ctl = exporting = new AbortController();
+    openDialog(`<h2>מכינים את הספרון…</h2><p class="dt-small" id="dt-export-status" role="status">מתחילים</p><div class="dt-bar" aria-hidden="true"><span id="dt-export-bar"></span></div><div class="dt-controls">${button('ביטול', 'exportcancel', 'secondary')}</div>`);
     try {
-      for (let i = 0; i < PAGE_COUNT; i++) {
-        if ([12, 14, 15, 18].includes(i)) continue;
-        if (i === 17) { for (const day of days) pages.push(albumPage(i, day, true)); }
-        else pages.push(pageHTML(i));
-      }
-    } finally { printMode = false; }
-    $('dt-print-root').innerHTML = pages.join('');
+      const blob = await DaytrippingBooklet.export(bookletContent(), {signal:ctl.signal, onProgress:({step, total, label}) => {
+        const status = $('dt-export-status'), bar = $('dt-export-bar');
+        if (status) status.textContent = label;
+        if (bar) bar.style.width = Math.round(step / Math.max(1, total) * 100) + '%';
+      }});
+      if (lastPdfUrl) URL.revokeObjectURL(lastPdfUrl);
+      lastPdfUrl = URL.createObjectURL(blob);
+      exporting = null;
+      const link = document.createElement('a');
+      link.href = lastPdfUrl; link.download = 'daytripping-booklet.pdf';
+      document.body.appendChild(link); link.click(); link.remove();
+      openDialog(`<h2>הספרון מוכן</h2><p>הקובץ <b dir="ltr">daytripping-booklet.pdf</b> (${(blob.size / 1048576).toFixed(1)} MB) נשמר במכשיר, בדרך כלל בתיקיית ההורדות. אם ההורדה לא התחילה, אפשר לשמור אותו מכאן.</p><div class="dt-controls"><a class="dt-button" href="${lastPdfUrl}" download="daytripping-booklet.pdf">שמירת הקובץ</a><a class="dt-button secondary" href="${lastPdfUrl}" target="_blank" rel="noopener">פתיחה בחלון חדש</a>${button('סגירה', 'close', 'secondary')}</div>`);
+    } catch (error) {
+      exporting = null;
+      if (error && error.aborted) { announce('הייצוא בוטל'); return; }
+      openDialog(`<h2>לא הצלחנו להכין את הספרון</h2><p>משהו השתבש בהכנת הקובץ. אפשר לנסות שוב; אם זה חוזר, כדאי להוריד את מספר התמונות או לנסות מחשב אחר.</p><div class="dt-controls">${button('לנסות שוב', 'export', 'accent')}${button('סגירה', 'close', 'secondary')}</div>`);
+    } finally { if (exporting === ctl) exporting = null; }
   }
 
   /* ───────────── Events ───────────── */
@@ -977,7 +1009,8 @@
       photos = photos.filter(x => x.id !== id); closeDialog(); refresh(); announce('התמונה הוסרה מהספר');
     }
     else if (action === 'close') closeDialog();
-    else if (action === 'print') { buildPrint(); try { window.print(); } catch { announce('ההדפסה אינה זמינה בחלון הזה'); } }
+    else if (action === 'export') exportBooklet();
+    else if (action === 'exportcancel') { if (exporting) exporting.abort(); closeDialog(); }
     else if (action === 'sticker') {
       const i = Number(args[0]), sel = state.stickers[state.albumDay] || [], exists = sel.includes(i);
       state.stickers[state.albumDay] = exists ? sel.filter(x => x !== i) : [...sel, i];
@@ -1036,7 +1069,6 @@
   $('dt-overlay').addEventListener('click', e => { if (e.target === $('dt-overlay')) closeDialog(); });
   spreadQuery.addEventListener('change', e => { captureDraft(); single = !e.matches; if (busy) { layoutDirty = true; return; } commitSpread(makeSpread(cursor)); });
   reduced.addEventListener('change', () => { if (!busy) refresh(); });
-  window.addEventListener('beforeprint', buildPrint);
   window.addEventListener('beforeunload', captureDraft);
 
   setupGestures();

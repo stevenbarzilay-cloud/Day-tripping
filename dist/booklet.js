@@ -1,0 +1,626 @@
+/* Daytripping — the little booklet. No dependencies.
+
+   Turns the book's content (route, lists, recipes, moments, photos) into a designed A5 booklet and a
+   real PDF file. Every page is drawn on a canvas, so the look is the same on every device and does
+   not depend on a print dialog. The PDF holds one picture per page (text is not selectable) —
+   that is the price of keeping the exact design and Hebrew lettering anywhere.
+
+     DaytrippingBooklet.export(content, {onProgress, signal}) -> Promise<Blob>   (application/pdf)
+
+   Everything is laid out in millimetres on an A5 page (148 × 210). */
+(function () {
+  'use strict';
+
+  const W = 148, H = 210, M = 14, CW = W - 2 * M;
+  const DPI = 200, PX_W = Math.round(W / 25.4 * DPI), PX_H = Math.round(H / 25.4 * DPI);
+  const U = PX_W / W;
+  const C = {
+    paper: '#f5efe2', paperDeep: '#ece3d0', ink: '#33363f', inkSoft: '#585b66', muted: '#6b665c', line: '#c6baa1', lineSoft: '#ddd3be',
+    blue: '#4b617c', blueDeep: '#3a4d66', blueSoft: '#8fa5b9', bluePale: '#e1e7ec', rose: '#9a5a5a', roseDeep: '#86484a', roseSoft: '#efe0da',
+    sand: '#dcc9a0', sandSoft: '#ece2c8', ivory: '#fbf6e8', cookbook: '#f2e6ce'
+  };
+  const FONT = {
+    sans: '"DT Sans", "Noto Sans Hebrew", Arial, sans-serif',
+    serif: '"DT Serif", "Noto Serif Hebrew", Georgia, serif',
+    latin: 'Georgia, "Times New Roman", serif',
+    caps: 'Arial, Helvetica, sans-serif'
+  };
+  const hasHebrew = s => /[֐-׿]/.test(s);
+  const rnd = seed => { let x = Math.sin(seed * 12.9898) * 43758.5453; return x - Math.floor(x); };   // steady "random" tilt per item
+
+  /* ───────────── Loading ───────────── */
+  const loadImage = url => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('image'));
+    img.src = url;
+  });
+  const safeImage = async url => { try { return await loadImage(url); } catch { return null; } };
+  /* A phone photo can be 12 megapixels; a polaroid in the booklet is ~400 px wide. Shrinking each one as it
+     is loaded keeps the whole booklet from holding hundreds of megabytes of decoded pixels at once. */
+  async function smallPhoto(url, maxSide = 1100) {
+    const img = await safeImage(url);
+    if (!img) return null;
+    const s = Math.min(1, maxSide / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
+    if (s >= 1) return img;
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  /* ───────────── Drawing helpers (all in mm) ───────────── */
+  function font(ctx, size, {weight = 400, style = 'normal', family = 'sans'} = {}) {
+    ctx.font = `${style} ${weight} ${size}px ${FONT[family]}`;
+  }
+  function wrap(ctx, text, maxWidth) {
+    const words = String(text).split(/\s+/).filter(Boolean), lines = [];
+    let line = '';
+    for (const w of words) {
+      const t = line ? line + ' ' + w : w;
+      if (line && ctx.measureText(t).width > maxWidth) { lines.push(line); line = w; } else line = t;
+    }
+    if (line) lines.push(line);
+    return lines;
+  }
+  /* Text anchored at its reading start: right edge for Hebrew, left edge for Latin. */
+  function text(ctx, str, x, y, {size = 4, weight = 400, style = 'normal', family = 'sans', color = C.ink, align, tracking = 0, alpha = 1} = {}) {
+    const rtl = hasHebrew(str);
+    font(ctx, size, {weight, style, family});
+    ctx.direction = rtl ? 'rtl' : 'ltr';
+    ctx.textAlign = align || (rtl ? 'right' : 'left');
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = color;
+    ctx.globalAlpha = alpha;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = tracking ? tracking + 'px' : '0px';
+    ctx.fillText(str, x, y);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    ctx.globalAlpha = 1;
+  }
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  function coverFit(ctx, img, x, y, w, h, focusX = .5, focusY = .5) {
+    const s = Math.max(w / img.width, h / img.height), sw = w / s, sh = h / s;
+    const sx = (img.width - sw) * focusX, sy = (img.height - sh) * focusY;
+    ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
+  }
+  function tape(ctx, x, y, w, h, angle, color) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(angle * Math.PI / 180);
+    ctx.globalAlpha = .72; ctx.fillStyle = color; ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.globalAlpha = .28; ctx.strokeStyle = '#fff'; ctx.lineWidth = .35;
+    for (let i = -w / 2 + 1.5; i < w / 2; i += 2.6) { ctx.beginPath(); ctx.moveTo(i, -h / 2); ctx.lineTo(i + 1.4, h / 2); ctx.stroke(); }
+    ctx.globalAlpha = .35; ctx.strokeStyle = '#8a7b60'; ctx.lineWidth = .25; ctx.strokeRect(-w / 2, -h / 2, w, h);
+    ctx.restore();
+  }
+  function shadowed(ctx, fn, blur = 2.2, dy = .9, alpha = .22) {
+    ctx.save();
+    ctx.shadowColor = `rgba(50,38,38,${alpha})`; ctx.shadowBlur = blur * U; ctx.shadowOffsetY = dy * U;
+    fn(); ctx.restore();
+  }
+  /* The camper from the map (shared drawing), at (x, y) with the given width in mm. */
+  function camper(ctx, x, y, width) {
+    ctx.save(); ctx.translate(x, y); const s = width / 34; ctx.scale(s, s);
+    if (window.DaytrippingMap && window.DaytrippingMap.drawCamper) window.DaytrippingMap.drawCamper(ctx);
+    ctx.restore();
+  }
+
+  /* ───────────── The scratch canvas used to measure text during layout ───────────── */
+  const scratch = document.createElement('canvas').getContext('2d');
+
+  /* ───────────── Layout: pages are lists of draw functions ───────────── */
+  function Layout(assets) {
+    const pages = [];
+    let cur = null;
+    const api = {
+      pages,
+      get page() { return cur; },
+      /* A new page. `head` draws the title block and returns where content starts. */
+      start(section, head, opts) {
+        cur = {section, bg: (opts && opts.bg) || 'paper', draws: [], y: M, number: pages.length + 1, head, opts: opts || {}, continued: false};
+        pages.push(cur);
+        if (head) cur.y = head(cur, false);
+        return cur;
+      },
+      /* Make room for `h` mm; when the page is full, carry on a fresh one with the same header. */
+      room(h) {
+        if (cur.y + h <= H - 24) return cur;
+        const head = cur.head, section = cur.section, opts = cur.opts;
+        cur = {section, bg: cur.bg, draws: [], y: M, number: pages.length + 1, head, opts, continued: true};
+        pages.push(cur);
+        if (head) cur.y = head(cur, true);
+        return cur;
+      },
+      draw(fn) { cur.draws.push(fn); },
+      assets
+    };
+    return api;
+  }
+
+  /* Common page furniture: header, footer with the little road. */
+  function headBlock(eyebrow, titleLines, {color = C.ink} = {}) {
+    return (page, continued) => {
+      let y = 17;
+      const ey = y;
+      page.draws.push(ctx => {
+        text(ctx, eyebrow, W - M, ey, {size: 2.7, family: 'caps', color: C.roseDeep, tracking: 1.1, align: 'right'});
+      });
+      y += 11;
+      const size = continued ? 8 : 11;
+      titleLines.forEach((line, i) => {
+        const yy = y + i * size * 1.22;
+        page.draws.push(ctx => text(ctx, line, W - M, yy, {size, weight: 700, family: 'serif', color}));
+      });
+      y += (titleLines.length - 1) * size * 1.22;
+      if (continued) { const yy = y + 5.5; page.draws.push(ctx => text(ctx, '· המשך', W - M, yy, {size: 3.4, color: C.muted})); y += 5.5; }
+      return y + 8;
+    };
+  }
+  function footer(ctx, page, total, label) {
+    const y = H - 12;
+    // the dashed road, with the camper a little further along on every page
+    ctx.save();
+    ctx.strokeStyle = C.line; ctx.lineWidth = .45; ctx.setLineDash([1.2, 1.4]);
+    ctx.beginPath(); ctx.moveTo(M + 22, y - 3.4); ctx.lineTo(W - M - 18, y - 3.4); ctx.stroke(); ctx.setLineDash([]);
+    ctx.restore();
+    const t = total > 1 ? (page.number - 1) / (total - 1) : 0;
+    const cx = (W - M - 18) - t * (W - 2 * M - 40);
+    camper(ctx, cx, y - 5, 8.5);
+    text(ctx, String(page.number).padStart(2, '0'), W - M, y + 1.4, {size: 4.6, style: 'italic', family: 'latin', color: C.roseDeep, align: 'right'});
+    text(ctx, 'DAYTRIPPING · ' + label, M, y + 1.2, {size: 2.4, family: 'caps', color: C.muted, tracking: .9, align: 'left'});
+  }
+
+  /* Paper: warm ivory with a faint grain and a hand-drawn-ish border. */
+  function paper(ctx, grain, color = C.paper) {
+    ctx.fillStyle = color; ctx.fillRect(0, 0, W, H);
+    if (grain) {
+      ctx.globalAlpha = .45;
+      const t = 12;
+      for (let y = 0; y < H; y += t) for (let x = 0; x < W; x += t) ctx.drawImage(grain, x, y, t, t);
+      ctx.globalAlpha = 1;
+    }
+  }
+  function frame(ctx) {
+    ctx.save();
+    ctx.strokeStyle = C.line; ctx.lineWidth = .35; ctx.setLineDash([2.2, 1.4]);
+    roundRect(ctx, 6.5, 6.5, W - 13, H - 13, 3); ctx.stroke();
+    ctx.restore();
+  }
+
+  function sticker(ctx, sprite, index, x, y, size, angle = 0) {
+    if (!sprite) return;
+    const cell = sprite.width / 3, sx = (index % 3) * cell, sy = Math.floor(index / 3) * (sprite.height / 2);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(angle * Math.PI / 180);
+    shadowed(ctx, () => ctx.drawImage(sprite, sx, sy, cell, sprite.height / 2, -size / 2, -size / 2, size, size), 1.2, .5, .16);
+    ctx.restore();
+  }
+
+  /* ───────────── Sections ───────────── */
+  function polaroid(ctx, img, x, y, w, h, angle, caption) {
+    ctx.save(); ctx.translate(x + w / 2, y + h / 2); ctx.rotate(angle * Math.PI / 180);
+    shadowed(ctx, () => { ctx.fillStyle = '#fffdf6'; ctx.fillRect(-w / 2, -h / 2, w, h); }, 2.4, 1, .26);
+    ctx.fillStyle = '#fffdf6'; ctx.fillRect(-w / 2, -h / 2, w, h);
+    const m = 3, ph = h - m - 11;
+    ctx.save(); ctx.beginPath(); ctx.rect(-w / 2 + m, -h / 2 + m, w - 2 * m, ph); ctx.clip();
+    if (img) coverFit(ctx, img, -w / 2 + m, -h / 2 + m, w - 2 * m, ph); else { ctx.fillStyle = C.sandSoft; ctx.fillRect(-w / 2 + m, -h / 2 + m, w - 2 * m, ph); }
+    ctx.restore();
+    ctx.strokeStyle = '#0000001a'; ctx.lineWidth = .25; ctx.strokeRect(-w / 2 + m, -h / 2 + m, w - 2 * m, ph);
+    if (caption) text(ctx, caption, 0, h / 2 - 3.6, {size: 3, style: 'italic', family: 'latin', color: C.inkSoft, align: 'center'});
+    ctx.restore();
+    tape(ctx, x + w / 2 + (angle > 0 ? -5 : 5), y + 1.2, 16, 5.2, angle > 0 ? -8 : 8, angle > 0 ? C.sand : C.blueSoft);
+  }
+
+  function buildCover(L, content) {
+    L.start('COVER', null, {bg: 'cover'});
+    const a = L.assets, cv = content.cover;
+    L.draw(ctx => {
+      ctx.fillStyle = '#232c3b'; ctx.fillRect(0, 0, W, H);
+      if (a.journey) coverFit(ctx, a.journey, 0, 0, W, H, .5, .45);
+      let g = ctx.createLinearGradient(0, 0, 0, 78); g.addColorStop(0, 'rgba(16,22,36,.72)'); g.addColorStop(1, 'rgba(16,22,36,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, 78);
+      g = ctx.createLinearGradient(0, H - 92, 0, H); g.addColorStop(0, 'rgba(16,22,36,0)'); g.addColorStop(1, 'rgba(16,22,36,.86)');
+      ctx.fillStyle = g; ctx.fillRect(0, H - 92, W, 92);
+      text(ctx, cv.eyebrow, W - M, 20, {size: 2.9, family: 'caps', color: '#f1e6cf', tracking: 1.3, align: 'right'});
+      text(ctx, 'Day', W - M, 40, {size: 25, weight: 700, style: 'italic', family: 'latin', color: C.ivory, align: 'right'});
+      text(ctx, 'tripping.', W - M, 60, {size: 25, weight: 700, style: 'italic', family: 'latin', color: C.ivory, align: 'right'});
+      // a rubber-stamp circle
+      ctx.save(); ctx.translate(M + 13, 33); ctx.rotate(-12 * Math.PI / 180);
+      ctx.strokeStyle = 'rgba(251,246,232,.9)'; ctx.fillStyle = 'rgba(251,246,232,.9)'; ctx.lineWidth = .7;
+      ctx.beginPath(); ctx.arc(0, 0, 12.5, 0, Math.PI * 2); ctx.stroke(); ctx.lineWidth = .35; ctx.beginPath(); ctx.arc(0, 0, 10.6, 0, Math.PI * 2); ctx.stroke();
+      text(ctx, 'VOLUME', 0, -1.2, {size: 3.1, family: 'caps', color: C.ivory, tracking: 1, align: 'center'});
+      text(ctx, 'ONE', 0, 3.6, {size: 4.6, weight: 700, style: 'italic', family: 'latin', color: C.ivory, align: 'center'});
+      ctx.restore();
+      cv.headline.forEach((l, i) => text(ctx, l, W - M, H - 50 + i * 12.5, {size: 11.5, weight: 700, family: 'serif', color: C.ivory}));
+      text(ctx, cv.credit, W - M, H - 18, {size: 3.9, color: '#f1e6cf'});
+      ctx.save(); ctx.strokeStyle = 'rgba(241,230,207,.55)'; ctx.lineWidth = .35; ctx.setLineDash([1.2, 1.4]);
+      ctx.beginPath(); ctx.moveTo(M, H - 12.5); ctx.lineTo(W - M - 20, H - 12.5); ctx.stroke(); ctx.restore();
+      camper(ctx, W - M - 8, H - 14.2, 11);
+    });
+  }
+
+  function buildContents(L, content, starts) {
+    L.start('CONTENTS', headBlock('A FEW DAYS / A WHOLE LITTLE WORLD', ['לא צריך לנסוע רחוק', 'כדי להיות במקום אחר.']));
+    const p = L.page;
+    let y = p.y;
+    const ly = y;
+    p.draws.push(ctx => {
+      font(ctx, 4); ctx.direction = 'rtl';
+      wrap(ctx, content.contentsLede, CW).forEach((l, i) => text(ctx, l, W - M, ly + i * 6.4, {size: 4, color: C.inkSoft}));
+    });
+    y += 6.4 * wrapCount(content.contentsLede, 4, CW) + 5;
+    // three small facts
+    const facts = [[content.days.length, 'ימים של חופשה'], [content.stops.length, 'תחנות בדרך'], [content.recipes.length, 'מתכונים לבקתה']];
+    const bx = (CW - 8) / 3;
+    facts.forEach(([n, label], i) => {
+      const x = W - M - bx * (i + 1) - 4 * i, yy = y;
+      p.draws.push(ctx => {
+        roundRect(ctx, x, yy, bx, 22, 1.8); ctx.fillStyle = i === 1 ? C.roseSoft : C.sandSoft; ctx.fill();
+        text(ctx, String(n), x + bx / 2, yy + 11.5, {size: 10, style: 'italic', family: 'latin', color: C.roseDeep, align: 'center'});
+        text(ctx, label, x + bx / 2, yy + 18.4, {size: 3.2, color: C.inkSoft, align: 'center'});
+      });
+    });
+    y += 32;
+    content.chapters.forEach((c, i) => {
+      const yy = y + i * 11.5;
+      p.draws.push(ctx => {
+        const n = starts[c.key] || '';
+        text(ctx, c.name, W - M, yy, {size: 5.2, weight: 700, family: 'serif', color: C.blueDeep});
+        text(ctx, c.hint, W - M, yy + 4.6, {size: 3, color: C.muted});
+        ctx.save(); ctx.strokeStyle = C.line; ctx.setLineDash([.9, 1.5]); ctx.lineWidth = .4;
+        ctx.beginPath(); ctx.moveTo(W - M - 52, yy - .6); ctx.lineTo(M + 12, yy - .6); ctx.stroke(); ctx.restore();
+        text(ctx, String(n).padStart(2, '0'), M, yy, {size: 5, style: 'italic', family: 'latin', color: C.roseDeep, align: 'left'});
+      });
+    });
+    p.draws.push(ctx => sticker(ctx, L.assets.stickers, 5, M + 12, H - 38, 24, -9));
+  }
+  function wrapCount(str, size, width) { font(scratch, size); scratch.direction = 'rtl'; return wrap(scratch, str, width).length; }
+
+  /* The route: the vintage map as a taped print, and the stops with how far each leg is. */
+  function buildRoute(L, content, mapCanvas) {
+    L.start('THE ROUTE', headBlock('FROM HOME TO SOMEWHERE GOOD', ['כל עצירה', 'היא חלק מהסיפור.']));
+    const p = L.page, mh = 60;
+    const y0 = p.y;
+    p.draws.push(ctx => {
+      shadowed(ctx, () => { ctx.fillStyle = '#fffdf6'; roundRect(ctx, M - 1.5, y0 - 1.5, CW + 3, mh + 3, 1.2); ctx.fill(); }, 2.2, .9, .22);
+      ctx.save(); roundRect(ctx, M, y0, CW, mh, .8); ctx.clip();
+      if (mapCanvas) ctx.drawImage(mapCanvas, M, y0, CW, mh); else { ctx.fillStyle = C.sandSoft; ctx.fillRect(M, y0, CW, mh); }
+      ctx.restore();
+      ctx.strokeStyle = '#0000001f'; ctx.lineWidth = .25; roundRect(ctx, M, y0, CW, mh, .8); ctx.stroke();
+      tape(ctx, M + 16, y0 - .5, 20, 6, -5, C.sand); tape(ctx, W - M - 16, y0 + mh + .5, 20, 6, -5, C.blueSoft);
+      text(ctx, '© OpenStreetMap', M + 1.8, y0 + mh - 1.4, {size: 2, family: 'caps', color: '#4a4437', alpha: .85});
+    });
+    p.y = y0 + mh + 8;
+    if (content.routeSummary) {
+      const line = content.routeSummary;
+      L.room(10);
+      const yy = L.page.y;
+      L.draw(ctx => text(ctx, line, W - M, yy, {size: 3.6, color: C.blueDeep, weight: 700}));
+      L.page.y += 9;
+    }
+    content.stops.forEach((s, i) => {
+      const noteLines = (() => { font(scratch, 3.4); scratch.direction = hasHebrew(s.note) ? 'rtl' : 'ltr'; return s.note ? wrap(scratch, s.note, CW - (s.leg ? 52 : 22)) : []; })();
+      const h = 9 + Math.max(noteLines.length - 1, 0) * 4.6 + (noteLines.length ? 4.6 : 0) + (s.leg && !noteLines.length ? 4.6 : 0);
+      L.room(h);
+      const pg = L.page, yy = pg.y;
+      pg.draws.push(ctx => {
+        const here = s.here;
+        text(ctx, String(i + 1).padStart(2, '0'), W - M, yy + 6, {size: 8, style: 'italic', family: 'latin', color: here ? C.roseDeep : (s.past ? C.blueSoft : '#8f98a3'), align: 'right'});
+        text(ctx, s.name, W - M - 14, yy + 3.6, {size: 4.7, weight: 700, color: here ? C.roseDeep : C.ink, family: 'sans'});
+        if (here) {
+          font(ctx, 4.7, {weight: 700}); ctx.direction = hasHebrew(s.name) ? 'rtl' : 'ltr';
+          camper(ctx, W - M - 14 - ctx.measureText(s.name).width - 9, yy + 2.2, 10);
+        } else if (s.past) text(ctx, '✓', M + 2, yy + 3.6, {size: 4.6, color: C.blueSoft, align: 'left'});
+        noteLines.forEach((l, k) => text(ctx, l, W - M - 14, yy + 8.4 + k * 4.6, {size: 3.4, color: C.muted}));
+        if (s.leg) text(ctx, '↓ ' + s.leg, M, yy + 8.4, {size: 3, color: C.roseDeep, align: 'left'});
+        ctx.save(); ctx.strokeStyle = C.lineSoft; ctx.lineWidth = .3; ctx.beginPath(); ctx.moveTo(M, yy + h - 1.5); ctx.lineTo(W - M, yy + h - 1.5); ctx.stroke(); ctx.restore();
+      });
+      pg.y += h + 1;
+    });
+  }
+
+  /* A checklist, in one or two columns. */
+  function buildList(L, section, eyebrow, titleLines, groups, tapeColor) {
+    L.start(section, headBlock(eyebrow, titleLines));
+    groups.forEach(([title, items], gi) => {
+      L.room(24);
+      const ty = L.page.y;
+      L.draw(ctx => {
+        text(ctx, title, W - M, ty, {size: 5.4, weight: 700, family: 'serif', color: C.blueDeep});
+        const done = items.filter(x => x.done).length;
+        text(ctx, `${done} מתוך ${items.length}`, M, ty, {size: 3.4, color: C.muted, align: 'left'});
+        ctx.save(); ctx.strokeStyle = C.line; ctx.lineWidth = .35; ctx.beginPath(); ctx.moveTo(M, ty + 2.4); ctx.lineTo(W - M, ty + 2.4); ctx.stroke(); ctx.restore();
+      });
+      L.page.y += 9;
+      const cols = items.length > 10 ? 2 : 1, colW = (CW - (cols - 1) * 6) / cols, rowH = 7;
+      for (let i = 0; i < items.length; i += cols) {
+        L.room(rowH);
+        const pg = L.page, yy = pg.y;
+        for (let c = 0; c < cols && i + c < items.length; c++) {
+          const it = items[i + c], x = W - M - c * (colW + 6);
+          pg.draws.push(ctx => {
+            ctx.save(); ctx.strokeStyle = it.done ? C.blue : C.inkSoft; ctx.lineWidth = .5;
+            roundRect(ctx, x - 4.2, yy - 3.4, 4.2, 4.2, .7); ctx.stroke();
+            if (it.done) { ctx.strokeStyle = C.roseDeep; ctx.lineWidth = .7; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x - 3.7, yy - 1.2); ctx.lineTo(x - 2.5, yy + .2); ctx.lineTo(x - .4, yy - 3.3); ctx.stroke(); }
+            ctx.restore();
+            let t = it.text;
+            font(ctx, 4); ctx.direction = hasHebrew(t) ? 'rtl' : 'ltr';
+            while (t.length > 3 && ctx.measureText(t).width > colW - 9) t = t.slice(0, -2) + '…';
+            text(ctx, t, x - 7, yy, {size: 4, color: it.done ? C.muted : C.ink});
+            if (it.done) { ctx.save(); const w = ctx.measureText(t).width; ctx.strokeStyle = C.muted; ctx.lineWidth = .3; ctx.globalAlpha = .6; ctx.beginPath(); ctx.moveTo(x - 7, yy - 1.3); ctx.lineTo(x - 7 - w, yy - 1.3); ctx.stroke(); ctx.restore(); }
+          });
+        }
+        pg.y += rowH;
+      }
+      L.page.y += 6;
+    });
+    const pg = L.page;
+    pg.draws.push(ctx => tape(ctx, W - 22, 6.5, 22, 6.5, 3, tapeColor));
+  }
+
+  function buildCookbookCover(L, content) {
+    L.start('THE CABIN COOKBOOK', null, {bg: 'cookbook', bare: true});
+    const a = L.assets;
+    L.draw(ctx => {
+      if (a.kitchen) coverFit(ctx, a.kitchen, 0, 62, W, H - 62, .5, .5);
+      const g = ctx.createLinearGradient(0, 56, 0, 92); g.addColorStop(0, C.cookbook); g.addColorStop(1, 'rgba(242,230,206,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 56, W, 40);
+      text(ctx, 'RECIPES FOR A LITTLE GETAWAY', W - M, 20, {size: 2.7, family: 'caps', color: C.roseDeep, tracking: 1.1, align: 'right'});
+      text(ctx, 'מטבח קטן.', W - M, 38, {size: 13, weight: 700, family: 'serif', color: C.ink});
+      text(ctx, 'תיאבון גדול.', W - M, 53, {size: 13, weight: 700, family: 'serif', color: C.ink});
+      text(ctx, 'ארבעה מתכונים לחופשה איטית.', W - M, 66, {size: 4, color: C.inkSoft});
+      text(ctx, 'צמחוני, בלי בצל, עם מה שיש בבקתה.', W - M, 72, {size: 4, color: C.inkSoft});
+    });
+  }
+
+  function buildRecipe(L, r, index) {
+    L.start('RECIPE ' + (index + 1), headBlock('THE CABIN COOKBOOK / ' + String(index + 1).padStart(2, '0'), r.titleLines));
+    const p = L.page, whenY = p.y - 2;
+    L.draw(ctx => {
+      text(ctx, `${r.when} · ${r.time} · ${r.servings} מנות`, W - M, whenY, {size: 3.8, color: C.muted});
+    });
+    p.y += 5;
+    const sec = title => {
+      L.room(16); const y = L.page.y;
+      L.draw(ctx => { text(ctx, title, W - M, y, {size: 5.2, weight: 700, family: 'serif', color: C.blueDeep}); ctx.save(); ctx.strokeStyle = C.line; ctx.lineWidth = .35; ctx.beginPath(); ctx.moveTo(M, y + 2.2); ctx.lineTo(W - M, y + 2.2); ctx.stroke(); ctx.restore(); });
+      L.page.y += 9;
+    };
+    sec('מצרכים');
+    r.ingredients.forEach(([name, amount]) => {
+      L.room(6.6);
+      const y = L.page.y;
+      L.draw(ctx => {
+        text(ctx, '•', W - M - 1, y, {size: 4, color: C.roseDeep, align: 'right'});
+        text(ctx, name, W - M - 5, y, {size: 4});
+        text(ctx, amount, M + 2, y, {size: 4, weight: 700, color: C.blueDeep, align: 'left'});
+        ctx.save(); ctx.strokeStyle = C.lineSoft; ctx.setLineDash([.6, 1.1]); ctx.lineWidth = .3; ctx.beginPath(); ctx.moveTo(M + 28, y - 1); ctx.lineTo(W - M - 40, y - 1); ctx.stroke(); ctx.restore();
+      });
+      L.page.y += 6.6;
+    });
+    L.page.y += 4;
+    sec('אופן ההכנה');
+    r.method.forEach((step, i) => {
+      font(scratch, 4); scratch.direction = 'rtl';
+      const lines = wrap(scratch, step, CW - 11);
+      const h = lines.length * 5.5 + 3.2;
+      L.room(h);
+      const pg = L.page, y = pg.y;
+      pg.draws.push(ctx => {
+        ctx.beginPath(); ctx.arc(W - M - 3.4, y - 1, 3.5, 0, Math.PI * 2); ctx.fillStyle = C.blue; ctx.fill();
+        text(ctx, String(i + 1), W - M - 3.4, y + .3, {size: 4, weight: 700, style: 'italic', family: 'latin', color: C.ivory, align: 'center'});
+        lines.forEach((l, k) => text(ctx, l, W - M - 10, y + k * 5.5, {size: 4}));
+      });
+      pg.y += h;
+    });
+    if (r.tip) {
+      font(scratch, 3.6); scratch.direction = 'rtl';
+      const lines = wrap(scratch, r.tip, CW - 12), h = lines.length * 5 + 9;
+      L.room(h + 6);
+      const pg = L.page, y = pg.y + 3;
+      pg.draws.push(ctx => {
+        ctx.save(); ctx.translate(M + CW / 2, y + h / 2); ctx.rotate(-.9 * Math.PI / 180);
+        shadowed(ctx, () => { ctx.fillStyle = C.sandSoft; ctx.fillRect(-CW / 2, -h / 2, CW, h); }, 1.6, .6, .18);
+        ctx.fillStyle = C.sandSoft; ctx.fillRect(-CW / 2, -h / 2, CW, h);
+        ctx.restore();
+        lines.forEach((l, k) => text(ctx, l, W - M - 6, y + 7 + k * 5, {size: 3.6, style: 'italic', color: C.inkSoft}));
+        tape(ctx, W - M - 10, y, 16, 5, -6, C.rose);
+      });
+      pg.y += h + 8;
+    }
+    if (index === 0) L.page.draws.push(ctx => sticker(ctx, L.assets.stickers, 3, M + 14, H - 38, 22, 7));
+    if (index === 3) L.page.draws.push(ctx => sticker(ctx, L.assets.stickers, 0, M + 14, H - 38, 22, -6));
+  }
+
+  /* One chapter per day: photos as polaroids, the moments written down, the stickers chosen for that day. */
+  function buildDay(L, day, d, a, content) {
+    const dayTitle = {'שישי': ['בדרך', 'צפונה.'], 'שבת': ['חום', 'בבקתה.'], 'ראשון': ['עוד קצת', 'יחד.']}[day] || [day, ''];
+    const latin = {'שישי': 'FRIDAY', 'שבת': 'SATURDAY', 'ראשון': 'SUNDAY'}[day] || 'DAY ' + (content.days.indexOf(day) + 1);
+    L.start('MEMORIES · ' + latin, headBlock('THE FAMILY SCRAPBOOK · ' + latin, dayTitle.filter(Boolean)));
+    // the first stickers are stuck into the empty corner beside the title; any extras follow the page
+    const stuck = d.stickers.slice(0, 3), extra = d.stickers.slice(3);
+    stuck.forEach((idx, k) => L.draw(ctx => sticker(ctx, a.stickers, idx, M + 12 + k * 23, 33 + (k % 2) * 4, 22, k % 2 ? 7 : -6)));
+    const photos = d.photos;
+    const pw = 56, ph = 66;
+    if (!photos.length) {
+      L.room(ph + 8);
+      const y = L.page.y;
+      L.draw(ctx => { polaroid(ctx, a.journey, W - M - pw - 6, y + 2, pw, ph, 3, 'מקום לרגע שלכם'); });
+      L.page.y += ph + 10;
+    }
+    for (let i = 0; i < photos.length; i += 2) {
+      L.room(ph + 8);
+      const y = L.page.y;
+      const row = photos.slice(i, i + 2);
+      L.draw(ctx => row.forEach((img, k) => polaroid(ctx, img, W - M - pw - k * (pw + 8) - 2, y + 2 + (k ? 3 : 0), pw, ph, k ? -2.4 : 2.2 + (i % 4) * .3, day)));
+      L.page.y += ph + 9;
+    }
+    if (d.notes.length) {
+      L.room(18);
+      const y = L.page.y;
+      L.draw(ctx => text(ctx, 'מהדרך, במילים שלנו', W - M, y, {size: 5, weight: 700, family: 'serif', color: C.blueDeep}));
+      L.page.y += 8;
+    }
+    d.notes.forEach(n => {
+      font(scratch, 3.9); scratch.direction = 'rtl';
+      const lines = wrap(scratch, n.text, CW - 8), h = lines.length * 5.3 + 10;
+      L.room(h + 3);
+      const pg = L.page, y = pg.y;
+      pg.draws.push(ctx => {
+        ctx.save(); ctx.translate(M + CW / 2, y + h / 2); ctx.rotate((rnd(n.text.length) - .5) * 1.6 * Math.PI / 180);
+        shadowed(ctx, () => { ctx.fillStyle = '#fffdf6'; ctx.fillRect(-CW / 2, -h / 2, CW, h); }, 1.4, .5, .16);
+        ctx.fillStyle = '#fffdf6'; ctx.fillRect(-CW / 2, -h / 2, CW, h);
+        ctx.fillStyle = C.rose; ctx.fillRect(CW / 2 - .9, -h / 2, .9, h);
+        ctx.restore();
+        text(ctx, n.type, W - M - 5, y + 5, {size: 2.8, family: 'sans', color: C.roseDeep, weight: 700});
+        lines.forEach((l, k) => text(ctx, l, W - M - 5, y + 10.2 + k * 5.3, {size: 3.9, color: C.ink}));
+      });
+      pg.y += h + 3.5;
+    });
+    if (extra.length) {
+      L.room(30);
+      const y = L.page.y + 2;
+      extra.forEach((idx, k) => L.draw(ctx => sticker(ctx, a.stickers, idx, W - M - 13 - k * 26, y + 12, 24, (k % 2 ? 6 : -5))));
+      L.page.y += 28;
+    }
+  }
+
+  const spare = [
+    {eyebrow: 'ROOM FOR MORE', title: ['מקום לעוד', 'קצת מהדרך.'], grid: false, sticker: 4},
+    {eyebrow: 'SKETCHES & TICKETS', title: ['כאן מציירים,', 'מדביקים, מקשקשים.'], grid: true, sticker: 1},
+    {eyebrow: 'ONE LAST THING', title: ['ומה עוד', 'רצינו לזכור?'], grid: false, sticker: 2}
+  ];
+  function buildNotesPage(L, a, n) {
+    const v = spare[n % spare.length];
+    L.start('NOTES', headBlock(v.eyebrow, v.title));
+    const p = L.page, top = p.y;
+    p.draws.push(ctx => {
+      ctx.save(); ctx.strokeStyle = C.line; ctx.setLineDash([.8, 1.6]); ctx.lineWidth = .35;
+      if (v.grid) {
+        for (let y = top + 2; y < H - 40; y += 8) for (let x = M; x <= W - M + .1; x += 8) { ctx.beginPath(); ctx.arc(x, y, .35, 0, Math.PI * 2); ctx.fillStyle = C.line; ctx.fill(); }
+      } else {
+        for (let y = top + 4; y < H - 40; y += 9) { ctx.beginPath(); ctx.moveTo(M, y); ctx.lineTo(W - M, y); ctx.stroke(); }
+      }
+      ctx.restore();
+      sticker(ctx, a.stickers, v.sticker, M + 14, H - 36, 22, -7);
+      text(ctx, 'לא צריך שיקרה משהו גדול', W - M, H - 36, {size: 4.6, weight: 700, family: 'serif', color: C.blueDeep});
+      text(ctx, 'כדי שיהיה מה לזכור.', W - M, H - 29, {size: 4.6, weight: 700, family: 'serif', color: C.blueDeep});
+    });
+  }
+
+  function buildBack(L, a) {
+    L.start('THE END', null, {bg: 'back'});
+    L.draw(ctx => {
+      ctx.fillStyle = '#2d3a4e'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = '#ffffff0d';
+      for (let y = 0; y < H; y += 1.1) ctx.fillRect(0, y, W, .25);
+      if (a.journey) { ctx.save(); ctx.globalAlpha = .2; coverFit(ctx, a.journey, 0, 0, W, H, .5, .4); ctx.restore(); }
+      sticker(ctx, a.stickers, 5, W / 2, 78, 70, -5);
+      text(ctx, 'לא סוף הדרך.', W / 2, 128, {size: 13, weight: 700, family: 'serif', color: C.ivory, align: 'center'});
+      text(ctx, 'כרך ראשון.', W / 2, 142, {size: 5, color: '#f1e6cf', align: 'center'});
+      text(ctx, 'עוד הרבה דפים למלא.', W / 2, 149, {size: 5, color: '#f1e6cf', align: 'center'});
+      ctx.save(); ctx.strokeStyle = 'rgba(241,230,207,.55)'; ctx.lineWidth = .35; ctx.setLineDash([1.2, 1.4]);
+      ctx.beginPath(); ctx.moveTo(M, H - 20); ctx.lineTo(W - M, H - 20); ctx.stroke(); ctx.restore();
+      camper(ctx, M + 9, H - 22, 12);
+      text(ctx, 'DAYTRIPPING · UNTIL NEXT TIME', W - M, H - 13, {size: 2.5, family: 'caps', color: '#f1e6cf', tracking: 1.2, align: 'right'});
+    });
+  }
+
+  /* ───────────── Rendering ───────────── */
+  function renderPage(page, total, assets) {
+    const canvas = document.createElement('canvas');
+    canvas.width = PX_W; canvas.height = PX_H;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(U, U);
+    ctx.imageSmoothingQuality = 'high';
+    if (page.bg === 'paper') paper(ctx, assets.grain);
+    else if (page.bg === 'cookbook') paper(ctx, assets.grain, C.cookbook);
+    page.draws.forEach(fn => { ctx.save(); fn(ctx); ctx.restore(); });
+    if ((page.bg === 'paper' || page.bg === 'cookbook') && !page.opts.bare) { frame(ctx); footer(ctx, page, total, page.section); }
+    return canvas;
+  }
+  const toJPEG = canvas => new Promise((resolve, reject) => canvas.toBlob(b => b ? b.arrayBuffer().then(buf => resolve(new Uint8Array(buf))) : reject(new Error('jpeg')), 'image/jpeg', .9));
+
+  /* ───────────── A minimal PDF writer: one JPEG per A5 page ───────────── */
+  function pdf(jpegs, title) {
+    const enc = new TextEncoder(), chunks = [], offsets = [];
+    let size = 0;
+    const push = part => { const b = typeof part === 'string' ? enc.encode(part) : part; chunks.push(b); size += b.length; };
+    const begin = n => { offsets[n] = size; push(`${n} 0 obj\n`); };
+    const PT_W = 419.53, PT_H = 595.28;
+    const utf16 = s => { let h = 'FEFF'; for (let i = 0; i < s.length; i++) h += s.charCodeAt(i).toString(16).padStart(4, '0'); return `<${h}>`; };
+    push('%PDF-1.4\n'); push(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
+    const count = jpegs.length, first = 4;
+    begin(1); push(`<< /Type /Catalog /Pages 2 0 R /Lang (he-IL) /ViewerPreferences << /Direction /R2L >> >>\nendobj\n`);
+    begin(2); push(`<< /Type /Pages /Count ${count} /Kids [${jpegs.map((_, i) => `${first + i * 3} 0 R`).join(' ')}] >>\nendobj\n`);
+    begin(3); push(`<< /Title ${utf16(title)} /Creator (Daytripping) /Producer (Daytripping booklet) >>\nendobj\n`);
+    jpegs.forEach((j, i) => {
+      const page = first + i * 3, content = page + 1, image = page + 2;
+      begin(page); push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PT_W} ${PT_H}] /Resources << /XObject << /Im0 ${image} 0 R >> /ProcSet [/PDF /ImageC] >> /Contents ${content} 0 R >>\nendobj\n`);
+      const stream = `q ${PT_W} 0 0 ${PT_H} 0 0 cm /Im0 Do Q`;
+      begin(content); push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`);
+      begin(image); push(`<< /Type /XObject /Subtype /Image /Width ${PX_W} /Height ${PX_H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.length} >>\nstream\n`);
+      push(j); push('\nendstream\nendobj\n');
+    });
+    const total = first + count * 3, xref = size;
+    push(`xref\n0 ${total}\n0000000000 65535 f \n`);
+    for (let n = 1; n < total; n++) push(String(offsets[n]).padStart(10, '0') + ' 00000 n \n');
+    push(`trailer\n<< /Size ${total} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    return new Blob(chunks, {type: 'application/pdf'});
+  }
+
+  /* ───────────── The whole export ───────────── */
+  async function exportBooklet(content, {onProgress, signal} = {}) {
+    const stop = () => { if (signal && signal.aborted) throw Object.assign(new Error('aborted'), {aborted: true}); };
+    const report = (step, total, label) => onProgress && onProgress({step, total, label});
+    report(0, 1, 'טוענים את האיורים');
+    if (document.fonts && document.fonts.load) {
+      try { await Promise.all([document.fonts.load('400 16px "DT Sans"', 'אבג'), document.fonts.load('700 16px "DT Sans"', 'אבג'), document.fonts.load('700 16px "DT Serif"', 'אבג')]); } catch { /* the fallback fonts still read fine */ }
+    }
+    const [journey, kitchen, stickers, grain] = await Promise.all([safeImage(content.assets.journey), safeImage(content.assets.kitchen), safeImage(content.assets.stickers), safeImage(content.assets.grain)]);
+    const photoImages = {};
+    for (const d of content.days) {
+      photoImages[d] = [];
+      for (const p of content.photos[d] || []) { stop(); const img = await smallPhoto(p.url); if (img) photoImages[d].push(img); }
+    }
+    const assets = {journey, kitchen, stickers, grain};
+    stop();
+
+    report(0, 1, 'מצלמים את המפה');
+    let mapCanvas = null;
+    if (content.map) { try { mapCanvas = await content.map(); } catch { mapCanvas = null; } }
+    stop();
+
+    // layout
+    const L = Layout(assets), starts = {};
+    const mark = key => { starts[key] = L.pages.length + 1; };
+    buildCover(L, content);
+    mark('contents');
+    buildContents(L, content, starts);
+    mark('route'); buildRoute(L, content, mapCanvas);
+    mark('lists'); buildList(L, 'PACKING', 'BEFORE WE GO', ['אורזים את', 'הדברים הקטנים.'], [['אריזה', content.lists.pack], ['בבוקר', content.lists.morning]], C.sand);
+    mark('shopping'); buildList(L, 'SHOPPING', 'THE SHOPPING PAGES', ['עוד כמה דברים', 'בדרך.'], [['סופר', content.lists.grocery], ['סופר־פארם', content.lists.pharmacy]], C.blueSoft);
+    mark('recipes'); buildCookbookCover(L, content);
+    content.recipes.forEach((r, i) => buildRecipe(L, r, i));
+    mark('album');
+    content.days.forEach(day => buildDay(L, day, {photos: photoImages[day] || [], notes: content.notes.filter(n => n.day === day), stickers: content.stickers[day] || []}, assets, content));
+    for (let n = 0; (L.pages.length + 1) % 4; n++) buildNotesPage(L, assets, n);
+    buildBack(L, assets);
+
+    const total = L.pages.length, jpegs = [];
+    for (let i = 0; i < total; i++) {
+      stop();
+      report(i, total, `עמוד ${i + 1} מתוך ${total}`);
+      await new Promise(r => setTimeout(r, 0));      // let the progress bar paint
+      const canvas = renderPage(L.pages[i], total, assets);
+      jpegs.push(await toJPEG(canvas));
+      canvas.width = canvas.height = 1;
+    }
+    report(total, total, 'מרכיבים את קובץ ה־PDF');
+    await new Promise(r => setTimeout(r, 0));
+    return pdf(jpegs, content.title);
+  }
+
+  window.DaytrippingBooklet = Object.freeze({export: exportBooklet, pageSize: {width: W, height: H}});
+}());
