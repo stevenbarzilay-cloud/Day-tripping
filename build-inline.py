@@ -13,7 +13,7 @@ dist = root / 'dist'
 html = (dist / 'index.html').read_text()
 css = (dist / 'style.css').read_text()
 app = (dist / 'app.js').read_text()
-paper = (dist / 'paper.js').read_text()
+scripts = {name: (dist / (name + '.js')).read_text() for name in ['paper', 'geo', 'map', 'booklet']}
 
 def data_uri(path, mime):
     return 'data:%s;base64,%s' % (mime, base64.b64encode(path.read_bytes()).decode())
@@ -25,10 +25,17 @@ for name in ['journey', 'kitchen', 'stickers']:
     app = app.replace('assets/' + name + '.webp', uri)
 for name in ['noto-hebrew', 'noto-serif-hebrew']:
     css = css.replace('assets/' + name + '.woff', data_uri(dist / 'assets' / (name + '.woff'), 'font/woff'))
-css = css.replace('assets/paper-grain.png', data_uri(dist / 'assets' / 'paper-grain.png', 'image/png'))
+grain = data_uri(dist / 'assets' / 'paper-grain.png', 'image/png')
+css = css.replace('assets/paper-grain.png', grain)
+app = app.replace('assets/paper-grain.png', grain)
 
 html = html.replace('<link rel="stylesheet" href="style.css">', '<style>\n' + css + '\n</style>')
-html = html.replace('<script src="paper.js"></script>', '<script>\n' + paper + '\n</script>')
+for name, code in scripts.items():
+    html = html.replace('<script src="%s.js"></script>' % name, '<script>\n' + code + '\n</script>')
+# one file cannot install itself: leave out the manifest, icons and offline worker
+import re
+html = re.sub(r'  <link rel="(manifest|icon|apple-touch-icon)"[^>]*>\n', '', html)
+html = re.sub(r'<script>\n  /\* Works offline.*?</script>\n', '', html, flags=re.S)
 html = html.replace('<script src="app.js"></script>', '<script>\n' + app + '\n</script>')
 
 out = root / 'build' / 'daytripping-single-file.html'

@@ -59,3 +59,13 @@ For a mid-turn screenshot, the temporary `.dt-paper-overlay` reports `data-paper
 - The app maps a horizontal pointer drag to progress (`travel` is about 95% of the page width on a phone, 85% of the spread width on desktop), starts the sheet 10px past the pointer-down point so a very fast flick still registers, and commits past 30% progress or on a flick faster than 0.45px/ms.
 - Snapshots are made when the drag direction is decided (about 12px of horizontal travel), so the first frame of a swipe pays the same cloning cost as a button turn.
 - Verified in headless Chromium with CDP touch events and mouse drag: slow drag, cancel, flick, both directions, mid-turn frames on a phone page and on a spread, overlay removal afterwards. Not verified on a physical device, so frame rate on a low-end phone is unknown.
+
+## Edition 7 performance notes
+
+- `mount()` renders each face once (a "master") and clones that master for every strip instead of cloning the live page per strip. Canvases are copied as JPEG data URLs (`toDataURL('image/jpeg', .86)`), not cloned as canvases.
+- Inside `.dt-paper-overlay`, animations and transitions are off and `.dt-page-content` is `overflow:hidden`: nested scrollers in the clones were the largest cost found by profiling (frames over 40 ms fell from 21 to 7 at 1× before the other changes).
+- Strip count is `clamp(round(leafWidth / 20), 14, 22)` (was 24/30).
+- The cast shadow animates `translate3d` and `scaleX` only; no layout, width or filter changes per frame.
+- The app swaps live maps for stills (`DaytrippingMap.renderStill`) before cloning and restores them in `commitSpread`.
+- Measure with the Playwright perf script pattern: record `requestAnimationFrame` deltas plus `PerformanceObserver('longtask')` across four turns on a phone viewport and a desktop spread.
+

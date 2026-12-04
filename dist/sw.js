@@ -1,0 +1,56 @@
+/* Daytripping — offline support.
+
+   The book itself (pages, scripts, pictures) is kept on the device so it opens without a connection.
+   Files are fetched fresh when there is a network and fall back to the saved copy when there is not,
+   so an update is never hidden behind an old copy.
+
+   Map pictures you have already looked at are kept too, so the route still draws on the road. Only
+   tiles you actually viewed are kept (never downloaded in bulk), and never more than TILE_LIMIT.
+   Route, search and nearby-place requests are never stored. */
+'use strict';
+const VERSION = 'dt-shell-v1';
+const TILES = 'dt-tiles-v1';
+const TILE_LIMIT = 500;
+const SHELL = ['./', 'index.html', 'style.css', 'paper.js', 'geo.js', 'map.js', 'booklet.js', 'app.js', 'manifest.webmanifest',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
+  'assets/journey.webp', 'assets/kitchen.webp', 'assets/stickers.webp', 'assets/paper-grain.png', 'assets/noto-hebrew.woff', 'assets/noto-serif-hebrew.woff'];
+const isTile = url => /\/\d{1,2}\/\d+\/\d+\.(png|jpe?g|webp)(\?|$)/.test(url.pathname);
+
+self.addEventListener('install', event => {
+  event.waitUntil(caches.open(VERSION).then(cache => Promise.all(SHELL.map(path => cache.add(path).catch(() => {})))).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', event => {
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== TILES).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+
+async function trimTiles() {
+  const cache = await caches.open(TILES), keys = await cache.keys();
+  for (let i = 0; i < keys.length - TILE_LIMIT; i++) await cache.delete(keys[i]);   // oldest first
+}
+async function tile(request) {
+  const cache = await caches.open(TILES), hit = await cache.match(request);
+  if (hit) return hit;
+  try {
+    const response = await fetch(request);
+    if (response.ok) { await cache.put(request, response.clone()); trimTiles(); }
+    return response;
+  } catch (error) { return Response.error(); }
+}
+async function fresh(request) {
+  const cache = await caches.open(VERSION);
+  try {
+    const response = await Promise.race([fetch(request), new Promise((_, reject) => setTimeout(reject, 6000))]);
+    if (response && response.status === 200 && new URL(request.url).origin === location.origin) cache.put(request, response.clone()).catch(() => {});
+    return response;
+  } catch (error) {
+    const hit = await cache.match(request, {ignoreSearch: true}) || (request.mode === 'navigate' ? await cache.match('index.html') : null);
+    return hit || Response.error();
+  }
+}
+self.addEventListener('fetch', event => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (isTile(url)) { event.respondWith(tile(request)); return; }
+  if (url.origin === location.origin) event.respondWith(fresh(request));
+});

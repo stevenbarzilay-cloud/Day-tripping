@@ -1,6 +1,8 @@
 # Daytripping — The Living Book Edition
 
-> **Edition 6 update (read this first).** The latest direction from the owner supersedes the parts of this document that describe an app *around* the book:
+> **Edition 7 update (newest, read section 13 at the end).** Adds the vintage route map with editable stops and nearby suggestions, a smoother page turn, a designed PDF booklet export that replaces the print view, and PWA install/offline. Where this document or Edition 6 mention a *print view* or *browser print*, that is now the PDF export. Where section "Deliberate boundaries" says there is no real route, location or business search, section 13 supersedes it.
+>
+> **Edition 6 update.** The latest direction from the owner supersedes the parts of this document that describe an app *around* the book:
 >
 > 1. **The whole app is the book.** No masthead, intro headline, chapter strip, pagination bar or footer outside the pages. Identity lives on the cover; utilities (quiet turning, print, save status) live on the contents page under "על הספר".
 > 2. **Page turning is by swipe**, and the sheet follows the finger (`DaytrippingPaper.drag`). Buttons (inside each page's foot) and arrow keys remain as the explicit alternative. Swipes begin anywhere on the page except form fields; vertical scrolling is left to the browser.
@@ -281,3 +283,37 @@ See `README.md` → Verification for the list and its limits. Nothing was tested
 - The previous-page turn peels the *current* page away to the left (the engine's single-page semantics); a more book-like "incoming page lands from the left" would need an engine change.
 - Print view: long lists flow across several A4 pages and the album/gallery pages are folded into the album days; physical page breaks and folio placement still need a real print proof.
 - The colour pass is a per-pixel hue/saturation adjustment on generated art, not a re-illustration; if the red tablecloth or roof should be quieter still, tune `tools/soften_artwork.py` (re-export the WebP from `artwork-originals/` first, the script is not idempotent).
+
+
+
+## 13. Edition 7 changes (route map, smoother turning, PDF booklet, PWA)
+
+### Why this is a web app and not only a preview artifact
+
+The Claude artifact preview is a sandbox: it blocks remote images, network requests, service workers, downloads and printing, so the map, the PDF export and offline mode cannot work there. The real product is the static site in `dist/`, hosted anywhere over https and installable on a phone. The artifact stays a *look and feel* preview.
+
+### Route and map
+
+- Data: `state.stops` is `[{id, name, note, lat?, lon?}]` (localStorage key unchanged, `daytripping-book-v5`; older saves are migrated: ids are added and the known default places get coordinates). A stop without coordinates is "unplaced": it is listed, not drawn, and is skipped by the route.
+- `geo.js` has no DOM. `route()` asks OSRM for the driving geometry through placed stops; on failure `straightRoute()` draws a straight line with a 1.25 road factor at 60 km/h and the UI says it is an estimate. Results are cached (`daytripping-route-v1`), keyed by the placed coordinates, so reopening the book offline still shows the last real route.
+- `map.js` owns its touches (`.dt-map`): the page swipe and arrow keys are excluded there. Tiles are re-inked per pixel into the vintage palette, cached as toned canvases (capped), with ancestor-tile fallback while loading. `DaytrippingMap.create(slot, options)` is driven by a plain data object (`stops`, `path`, `passedIdx`, `suggestions`, `selectedId`, `us`, `placing`); rebuild it with `invalidate()` after state changes. Every pin has an invisible real `<button>` for keyboard and screen-reader users.
+- Stops are added at the cheapest-insertion position along the route, can be reordered, edited (name, note, place on map), dragged (selected pin only, so panning is not hijacked) and removed (never the last one; the "we are here" marker follows the stop by id).
+- Suggestions: one Overpass query around the simplified route polyline (categories in `Geo.CATEGORIES`, filtered by the detour slider on the alerts page). The result states plainly that hours and quality are unchecked. Errors are shown, not swallowed.
+- "Us": a round badge with a two-tone retro camper and pennant (same drawing in `map.js` `drawCamper`, in the SVG `usIcon` in `app.js` and in the PDF). Live location is opt-in per tap, shown with an accuracy ring, never stored.
+
+### Page-turn smoothness
+
+The stutter came from cloning a live page for every strip and from scroll containers and animations inside the clones. Now: one rendered master per face is cloned per strip, canvases are copied as images (`toDataURL`), scrollers and animations inside the overlay are frozen, the cast shadow uses transforms only, the strip count scales with page width (14–22), and the map is swapped for a still image (`renderStill`) during the turn. Measured in headless Chromium: median frame 17 ms, long frames only at the start of a turn. Real-device frame rate is unknown.
+
+### PDF booklet
+
+`booklet.js` replaces the print stylesheet and print DOM (both removed). Pages are laid out in millimetres on A5 (148×210) as lists of draw callbacks, rendered to a 200 dpi canvas and written as JPEG pages in a hand-written PDF (right-to-left reading preference, Hebrew title metadata). Photos are shrunk when loaded to keep memory low. Pitfall found while building it: draw callbacks run later, so they must capture positions in constants (a draw function that reads a mutable `y` draws at the final value). The map in the PDF is a fresh `DaytrippingMap.snapshot`. Trade-offs: text is not selectable and the file is 5–6 MB; a vector PDF with embedded Hebrew fonts would fix both but needs a font-subsetting writer.
+
+### PWA
+
+`manifest.webmanifest`, `icons/` (pennant on dusk blue, any + maskable + Apple touch), `sw.js` (network-first shell with cache fallback, capped tile cache, APIs never stored). Registration is skipped on non-secure origins and in embedded previews.
+
+### Known gaps
+
+Live services untested (see README → Verification); no sync between devices; no turn-by-turn navigation or live traffic; OSRM demo server and Nominatim are rate-limited public services; Safari/iOS untested; the booklet's day pages place photos by the day chosen at upload, two per row.
+
