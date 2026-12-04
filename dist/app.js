@@ -11,6 +11,7 @@
 
   const PAGE_COUNT = 20, LAST = PAGE_COUNT - 1;
   const STORAGE_KEY = 'daytripping-book-v5'; // unchanged so existing local data keeps working
+  const BOOK_VERSION = '2.0';
   const assets = {journey:'assets/journey.webp', kitchen:'assets/kitchen.webp'};
   const days = ['שישי','שבת','ראשון'];
   const chapters = [
@@ -81,7 +82,7 @@
       {id:uid(), name:'חומוס ברמת ישי', note:'עוצרים לארוחת צהריים', lat:32.7040, lon:35.1690},
       {id:uid(), name:'הצימר בקלע אלון', note:'פורקים, מכינים קפה ומתחילים לנוח', lat:33.1319, lon:35.6864}
     ],
-    stage:0, prefs:{pharmacy:true, grocery:true, play:true, breaks:false}, detour:10,
+    stage:0, prefs:{pharmacy:true, grocery:true, fuel:true, breaks:true, food:false, outdoors:true, play:false, sights:false, toilets:false, live:false}, detour:10, radius:5,
     notes:[], draft:{text:'', day:'שישי', type:'רגע קטן'}, albumDay:'שישי',
     board:boardFromOldStickers({'שישי':[5], 'שבת':[1,0], 'ראשון':[2]}), servings:{0:2,1:2,2:2,3:2}, ingredientChecks:{}, quiet:false,
     cursor:0 // the page the reader was last on; the book reopens there
@@ -237,7 +238,8 @@
     edit:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4L16 5l3 3L9 18z"/></svg>',
     locate:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg>'
   };
-  const catIcon = {pharmacy:'+', grocery:'◌', play:'★', breaks:'☕', search:'⌕'};
+  const catIcon = {pharmacy:'+', grocery:'◌', fuel:'◆', breaks:'☕', food:'✻', outdoors:'✿', play:'★', sights:'✦', toilets:'WC', search:'⌕'};
+  const NEAR_CHOICES = [['pharmacy','בתי מרקחת'],['grocery','סופר ומכולת'],['fuel','דלק'],['breaks','קפה ומאפה'],['food','אוכל'],['outdoors','גני שעשועים ותצפיות'],['play','פעילות מקורה'],['sights','אטרקציות'],['toilets','שירותים']];
 
   function stopRow(s, i, selected) {
     const here = i === state.stage;
@@ -263,11 +265,11 @@
   function routePage(n) {
     return wrap(n, `<div class="dt-route-head">${eyebrow('FROM HOME TO SOMEWHERE GOOD')}<h2>כל עצירה<br>היא חלק מהסיפור.</h2></div>
        ${mapSlot('route', 'dt-map-route')}
-       <div class="dt-page-content"><p class="dt-route-summary" data-route-summary>${routeSummaryHTML()}</p><p class="dt-small dt-hint">נגעו בתחנה כדי לערוך אותה, להזיז או להסיר. בתחנה שנבחרה אפשר גם לגרור את הסימון במפה.</p><ol class="dt-stops">${state.stops.map((s, i) => stopRow(s, i, selectedId)).join('')}</ol>
+       <div class="dt-page-content"><p class="dt-route-summary" data-route-summary>${routeSummaryHTML()}</p><div class="dt-live-slot" data-live-status>${liveHTML()}</div><p class="dt-small dt-hint">נגעו בתחנה כדי לערוך אותה, להזיז או להסיר. בתחנה שנבחרה אפשר גם לגרור את הסימון במפה.</p><ol class="dt-stops">${state.stops.map((s, i) => stopRow(s, i, selectedId)).join('')}</ol>
          <div class="dt-addstop"><h3>להוסיף יעד</h3>${searchBlock()}
-           <div class="dt-controls"><button type="button" class="dt-button secondary" data-action="addplace">סימון במפה</button><button type="button" class="dt-button secondary" data-action="locate" aria-pressed="${!!live}">${live ? 'הפסקת מעקב מיקום' : 'המיקום שלנו עכשיו'}</button></div>
-           <p class="dt-small">המיקום נשאר במכשיר, ורק כשמבקשים אותו. שירותי המפה והחיפוש הם של OpenStreetMap.</p></div></div>
-       <div class="dt-controls">${button(state.stage === state.stops.length - 1 ? 'חזרה לתחילת המסלול' : 'הגענו לתחנה הבאה', 'advance')}${button('הצעות בדרך', 'goto:5', 'secondary')}</div>`, 'dt-route-page', 'THE ROUTE');
+           <div class="dt-controls"><button type="button" class="dt-button secondary" data-action="addplace">סימון במפה</button></div>
+           <p class="dt-small">שירותי המפה, המסלול והחיפוש הם של OpenStreetMap. משהו לא עובד? <button type="button" class="dt-link" data-action="syscheck">בדיקת מערכת</button></p></div></div>
+       <div class="dt-controls">${button(state.stage === state.stops.length - 1 ? 'חזרה לתחילת המסלול' : 'הגענו לתחנה הבאה', 'advance')}${button('מה יש לידנו', 'goto:5', 'secondary')}</div>`, 'dt-route-page', 'THE ROUTE');
   }
 
   /* What the "we are here" card says: the stop we are at, what comes next, and what the lists still hold. */
@@ -285,37 +287,50 @@
     if (state.prefs.grocery && missing('grocery').length) lines.push(`ברשימת הסופר נשארו ${missing('grocery').length} פריטים.`);
     return `<div class="dt-alert-card"><strong>${title}</strong>${lines.map(l => `<p>${l}</p>`).join('')}</div>`;
   }
+  const sourceText = src => src === 'nominatim' ? 'מתוך OpenStreetMap (בחיפוש החלופי)' : 'מתוך OpenStreetMap';
   function suggestBlock() {
-    const sg = suggest, cats = Object.keys(Geo.CATEGORIES).filter(k => state.prefs[k]);
+    const sg = suggest, cats = wantedCats();
     const stale = sg.status === 'done' && sg.sig !== suggestSig();
     let body = '';
-    if (sg.status === 'busy') body = '<p class="dt-small" role="status">מחפשים לאורך המסלול…</p>';
-    else if (sg.status === 'error') body = '<p class="dt-small dt-warn">לא הצלחנו להתחבר לשירות המקומות כרגע. אפשר לנסות שוב בעוד רגע.</p>';
+    if (sg.status === 'busy') body = `<p class="dt-small dt-busy" role="status" data-suggest-status>${esc(sg.step || 'מחפשים…')}</p>`;
+    else if (sg.status === 'error') body = `<p class="dt-small dt-warn">${sg.error === 'nolocation' ? 'לא הצלחנו לדעת איפה אנחנו, ואין תחנה מסומנת להתחיל ממנה. אפשר לאשר מיקום או לסמן תחנה במפה.' : 'לא הצלחנו להתחבר לשירותי המקומות כרגע, גם לא לשרתים החלופיים. אפשר לנסות שוב בעוד רגע.'}</p>`;
     else if (sg.status === 'done') {
-      body = (stale ? '<p class="dt-small dt-warn">ההעדפות השתנו מאז החיפוש. לחצו על החיפוש כדי לרענן.</p>' : '') +
+      const o = sg.origin;
+      const from = sg.mode === 'now' && o ? `<p class="dt-small dt-near-from">לפי ${esc(o.label)}${o.accuracy ? ` (דיוק ${Geo.km(o.accuracy)})` : ''}${o.fallback ? ' · המיקום שלנו לא היה זמין' : ''} · ${sourceText(sg.source)}${sg.cached ? ` · <b>תוצאות שמורות מלפני ${Geo.minutes((Date.now() - sg.at) / 1000)}</b>, כי אין חיבור כרגע` : ''}</p>`
+        : `<p class="dt-small dt-near-from">לאורך המסלול שעוד לפנינו · ${sourceText(sg.source)}</p>`;
+      body = from + (stale ? '<p class="dt-small dt-warn">הבחירות השתנו מאז החיפוש. לחצו שוב על החיפוש כדי לרענן.</p>' : '') +
         (sg.items.length ? cats.map(c => {
           const list = sg.items.filter(x => x.cat === c);
           return list.length ? `<h3>${Geo.CATEGORIES[c].label}</h3>${list.map(suggestCard).join('')}` : '';
-        }).join('') : '<p class="dt-small">לא נמצאו מקומות מתאימים בטווח הזה. אפשר להגדיל את הסטייה או לבחור עוד סוגים.</p>') +
-        '<p class="dt-small">המקומות באים ממפת OpenStreetMap הפתוחה. לא נבדקו שעות פתיחה, זמינות או איכות, וזמן הסטייה הוא הערכה גסה.</p>';
+        }).join('') : `<p class="dt-small">לא נמצאו מקומות מתאימים${sg.mode === 'now' ? ' בטווח הזה. אפשר להגדיל את המרחק או לבחור עוד סוגים.' : ' בטווח הזה. אפשר להגדיל את הסטייה או לבחור עוד סוגים.'}</p>`) +
+        '<p class="dt-small">המקומות ושעות הפתיחה באים ממפת OpenStreetMap הפתוחה ועלולים להיות לא מעודכנים. שווה להתקשר לפני שמגיעים.</p>';
     }
-    return `<div class="dt-controls"><button type="button" class="dt-button" data-action="suggest" ${sg.status === 'busy' || !cats.length ? 'disabled' : ''}>חיפוש הצעות לאורך המסלול</button></div>${body}`;
+    return `<div class="dt-controls dt-near-actions"><button type="button" class="dt-button" data-action="nearnow" ${sg.status === 'busy' || !cats.length ? 'disabled' : ''}>מה יש לידנו עכשיו</button><button type="button" class="dt-button secondary" data-action="suggest" ${sg.status === 'busy' || !cats.length ? 'disabled' : ''}>לאורך המסלול</button></div>${body}`;
   }
   function suggestCard(x) {
-    const mins = Math.max(1, Math.ceil(2 * x.off / 11.1 / 60));
+    const now = suggest.mode === 'now', open = x.hours ? Geo.openNow(x.hours) : null, links = Geo.navLinks(x.lat, x.lon);
+    const where = now ? `${Geo.km(x.off)} ${suggest.origin && suggest.origin.fallback ? 'מהתחנה' : 'מאיתנו'}` : `${x.along < 500 ? 'כבר כאן, בתחילת הקטע' : 'בעוד ' + Geo.km(x.along) + ' בדרך'} · ${Geo.km(x.off)} מהמסלול (כ־${Math.max(1, Math.ceil(2 * x.off / 11.1 / 60))} דק׳ סטייה)`;
+    const badge = open === true ? '<span class="dt-open yes">פתוח עכשיו</span>' : open === false ? '<span class="dt-open no">סגור עכשיו</span>' : '';
+    const more = [x.address, x.hours ? 'שעות: ' + x.hours : ''].filter(Boolean).map(esc).join(' · ');
+    const phone = x.phone ? x.phone.replace(/[^\d+]/g, '') : '';
     return `<article class="dt-suggest ${selectedId === x.id ? 'selected' : ''} ${x.added ? 'added' : ''}" data-suggest="${esc(x.id)}">
       <span class="dt-suggest-icon" data-cat="${x.cat}" aria-hidden="true">${catIcon[x.cat] || '•'}</span>
-      <div class="dt-suggest-text"><strong>${esc(x.name)}</strong><div class="dt-small">${esc(x.kind)} · ${Geo.km(x.off)} מהמסלול · בערך ${mins} דק׳ סטייה</div></div>
-      <div class="dt-result-tools"><button type="button" data-action="suggestshow:${esc(x.id)}">במפה</button><button type="button" data-action="suggestadd:${esc(x.id)}" ${x.added ? 'disabled' : ''}>${x.added ? 'נוסף ✓' : 'הוספה'}</button></div>
+      <div class="dt-suggest-text"><strong>${esc(x.name)}</strong>${badge}<div class="dt-small">${[x.kind && x.kind !== x.name ? x.kind : '', where].filter(Boolean).map(esc).join(' · ')}</div>${more ? `<div class="dt-small dt-suggest-more">${more}</div>` : ''}</div>
+      <div class="dt-result-tools">
+        <a class="dt-navlink" href="${links.waze}" target="_blank" rel="noopener" data-nav="${links.wazeApp}" aria-label="ניווט עם Waze אל ${esc(x.name)}">Waze</a><a class="dt-navlink" href="${links.google}" target="_blank" rel="noopener" data-nav="${links.googleApp}" aria-label="ניווט במפות Google אל ${esc(x.name)}">מפות</a>${phone ? `<a class="dt-navlink" href="tel:${esc(phone)}" aria-label="חיוג אל ${esc(x.name)}">חיוג</a>` : ''}
+        <button type="button" data-action="suggestshow:${esc(x.id)}">במפה</button><button type="button" data-action="suggestadd:${esc(x.id)}" ${x.added ? 'disabled' : ''}>${x.added ? 'נוסף ✓' : 'לתחנה'}</button>
+      </div>
     </article>`;
   }
   function alertsPage(n) {
     return wrap(n, `<div class="dt-route-head">${eyebrow('GOOD TIMING / LITTLE DETOURS')}<h2>כשזה מתאים<br>לדרך שלנו.</h2></div>
        ${mapSlot('suggest', 'dt-map-suggest')}
        <div class="dt-page-content">${adviceCard()}
-         <h3>מה לחפש בדרך?</h3>${[['pharmacy','בתי מרקחת'],['grocery','סופרים'],['play','פעילות מקורה לרות'],['breaks','קפה ופינוק']].map(([k, l]) => `<label class="dt-preference"><input type="checkbox" data-pref="${k}" ${state.prefs[k] ? 'checked' : ''}>${l}</label>`).join('')}
-         <label class="dt-field"><span>סטייה רצויה · <b>${state.detour} דקות</b></span><input type="range" min="5" max="30" step="5" value="${state.detour}" data-detour aria-label="סטייה רצויה בדקות"></label>
-         ${suggestBlock()}
+         <div class="dt-live-slot" data-live-status>${liveHTML()}</div>
+         <h3>מה מחפשים?</h3><div class="dt-chips-grid">${NEAR_CHOICES.map(([k, l]) => `<label class="dt-preference dt-chip"><input type="checkbox" data-pref="${k}" ${state.prefs[k] ? 'checked' : ''}>${l}</label>`).join('')}</div>
+         <label class="dt-field"><span>כמה רחוק מאיתנו · <b>${state.radius} ק״מ</b></span><input type="range" min="1" max="25" step="1" value="${state.radius}" data-radius aria-label="מרחק החיפוש בקילומטרים"></label>
+         <label class="dt-field"><span>סטייה מהמסלול · <b>${state.detour} דקות</b></span><input type="range" min="5" max="30" step="5" value="${state.detour}" data-detour aria-label="סטייה רצויה מהמסלול בדקות"></label>
+         <div data-suggest-block>${suggestBlock()}</div>
          ${button('לרשימת הקניות', 'goto:3', 'secondary')}</div>`, 'dt-route-page', 'ON THE WAY');
   }
   function notesPage(n) {
@@ -337,10 +352,10 @@
   function uploadPage(n) {
     return wrap(n, eyebrow('BRING YOUR OWN MEMORIES') +
       `<h2>התמונות שלכם.<br>הספר שלכם.</h2><p class="dt-lede">הוסיפו תמונות מהטלפון, והן ייכנסו לפרק המתאים באלבום.</p>
-       <div class="dt-page-content"><label class="dt-field"><span>מאיזה יום התמונות?</span>${selectDays(state.albumDay, 'id="dt-upload-day"')}</label>
-         <label class="dt-upload"><span class="dt-upload-symbol">+</span><strong>בחירת תמונות מהמכשיר</strong><span class="dt-small">JPG, PNG או WebP · עד 20MB לתמונה</span><input type="file" accept="image/jpeg,image/png,image/webp" multiple id="dt-photo-input"></label>
-         <label class="dt-upload dt-camera"><strong><span aria-hidden="true">◉ </span>צילום עכשיו</strong><span class="dt-small">פותח את המצלמה, והתמונה נכנסת ישר לספר</span><input type="file" accept="image/*" capture="environment" id="dt-camera-input"></label>
-         <p class="dt-small" id="dt-photo-status">התמונות נשמרות בדפדפן הזה, אם האחסון המקומי זמין. אין חיבור לחשבון Google Photos.</p>
+       <div class="dt-page-content"><label class="dt-field"><span>מאיזה יום התמונות?</span>${selectDays(state.albumDay, 'id="dt-upload-day" data-upload-day')}</label>
+         ${photoButtons(state.albumDay, 'page')}
+         <p class="dt-small dt-photo-status" role="status" data-photo-status></p>
+         <p class="dt-small">${nativePhotos() ? 'התמונות נשמרות באפליקציה בטלפון הזה, מוקטנות ובלי פרטי המיקום שהמצלמה מוסיפה. התמונות המקוריות נשארות בגלריה.' : 'התמונות נשמרות בדפדפן הזה, מוקטנות ובלי פרטי המיקום שהמצלמה מוסיפה. התמונות המקוריות נשארות בגלריה.'}</p>
          <div class="dt-controls">${button('לכל התמונות', 'goto:15', 'secondary')}</div><div class="dt-line"></div>
          <span class="dt-eyebrow">EVERY FRAME, A LITTLE STORY</span><p class="dt-hand-note">גם התמונה הלא מושלמת<br>יכולה להיות האהובה ביותר.</p></div>`, '', 'PHOTO INBOX');
   }
@@ -465,6 +480,7 @@
         <button type="button" data-action="addmenu:sticker"><strong>מדבקה</strong><span>${stickerCatalog.length} מדבקות, כולל המשפחה</span></button>
         <button type="button" data-action="addmenu:text"><strong>טקסט</strong><span>פתק, תווית או כתב ישר על הנייר</span></button>
         <button type="button" data-action="addmenu:list"><strong>רשימה</strong><span>אחת מהרשימות ששמרתם, לפי בחירה</span></button>
+        <button type="button" data-action="addmenu:photo"><strong>תמונה חדשה</strong><span>${nativePhotos() ? 'מהגלריה של הטלפון או צילום עכשיו' : 'מהגלריה או צילום עכשיו'}</span></button>
         <button type="button" data-action="addmenu:journal"><strong>מהיומן ומהתמונות</strong><span>פתק או תמונה שלא נמצאים על העמוד</span></button>
       </div><div class="dt-controls">${button('סגירה', 'close', 'secondary')}</div>`);
   }
@@ -616,7 +632,7 @@
   function boardAction(action, args) {
     const day = state.albumDay;
     if (action === 'boardadd') addMenu();
-    else if (action === 'addmenu') { ({sticker:stickerDialog, text:() => textDialog(null), list:() => listDialog(null), journal:journalDialog})[args[0]]?.(); }
+    else if (action === 'addmenu') { ({sticker:stickerDialog, text:() => textDialog(null), list:() => listDialog(null), photo:photoDialog, journal:journalDialog})[args[0]]?.(); }
     else if (action === 'stickerfilter') { stickerFilter = args[0]; repaintPickers(); }
     else if (action === 'stickeradd') {
       const it = addItem(day, {kind:'sticker', ref:args.join(':')});
@@ -666,6 +682,8 @@
            <div class="dt-controls">${button('ייצוא ספרון ל־PDF', 'export', 'accent')}</div>
            <p class="dt-small">ספרון A5 מעוצב: מסלול ומפה, רשימות, מתכונים, היומן והתמונות שלכם. הקובץ נוצר במכשיר ולא נשלח לשום מקום.</p>
            <p class="dt-small" data-save-state>${saveText()}</p>
+           <div class="dt-controls">${button('בדיקת מערכת', 'syscheck', 'secondary')}</div>
+           <p class="dt-small">משהו לא עובד? הבדיקה מראה מה תקין בטלפון הזה (מפה, מיקום, מצלמה, אחסון) ומכינה דוח קצר לשליחה.</p>
            <p class="dt-small">האיורים מקוריים לעיצוב הספר. הם אינם צילומים של מקום האירוח.</p></div></div>`, '', 'CONTENTS');
   }
   function pageHTML(n) {
@@ -880,11 +898,18 @@
   let routeState = {sig:'', status:'none', data:null}, routeTimer = 0, routeCtl = null;
   let selectedId = null, placing = null, live = null, liveWatch = null;
   let search = {q:'', status:'idle', results:[]}, searchCtl = null;
-  let suggest = {status:'idle', items:[], sig:''}, suggestCtl = null;
+  let suggest = {status:'idle', items:[], sig:'', mode:'now'}, suggestCtl = null;
+  let following = true, liveError = '', liveEta = null, etaJob = {at:0, lat:0, lon:0, id:'', ctl:null}, fixWaiters = [], livePauseTimer = 0;
 
   const placedStops = () => state.stops.filter(Geo.placed);
   const routeSig = () => placedStops().map(s => s.lat.toFixed(5) + ',' + s.lon.toFixed(5)).join('|');
-  const suggestSig = () => Object.keys(Geo.CATEGORIES).filter(k => state.prefs[k]).join(',') + '#' + state.detour;
+  const wantedCats = () => Object.keys(Geo.CATEGORIES).filter(k => state.prefs[k]);
+  const suggestSig = () => wantedCats().join(',') + '#' + (suggest.mode === 'now' ? 'r' + state.radius : 'd' + state.detour);
+  const nextPlacedStop = () => state.stops.slice(state.stage + 1).find(Geo.placed) || null;
+  const currentPlacedStop = () => {
+    const here = state.stops[state.stage];
+    return Geo.placed(here) ? here : (state.stops.slice(0, state.stage).reverse().find(Geo.placed) || placedStops()[0] || null);
+  };
   const stopStateOf = i => i < state.stage ? 'past' : i === state.stage ? 'here' : 'next';
   const onRoutePages = () => cursor === 4 || cursor === 5 || (!single && (spreadBase(cursor) === 4));
   /* Re-render the visible pages after something asynchronous finished (never mid-turn). */
@@ -922,9 +947,15 @@
         key, label: key === 'route' ? 'מפת המסלול' : 'מפת ההצעות בדרך', data: () => mapData(key),
         onPin: (id, kind) => select(id, {fromMap:true}),
         onTap: placeAt, onCancelPlacing: cancelPlacing, onMove: moveStop,
-        controls: key === 'route' ? [{label:'המיקום שלנו עכשיו', svg:icons.locate, onClick:toggleLive, pressed:() => !!live}] : []
+        onUserMove: () => { if (following && live) { following = false; paintLive(); invalidateMaps(); } },
+        controls: [{label:'המיקום שלנו', svg:icons.locate, onClick:locateControl, pressed:() => !!live && following}]
       });
     });
+    // the location starts by itself on the route pages once the family has allowed it, and rests elsewhere
+    const onMaps = !!currentSpread.querySelector('.dt-map[data-map]');
+    clearTimeout(livePauseTimer);
+    if (onMaps && state.prefs.live && liveWatch == null && !document.hidden) startLive({quiet:true});
+    else if (!onMaps && liveWatch != null) livePauseTimer = setTimeout(() => { if (!fixWaiters.length && !onRoutePages()) pauseLive(); }, 90000);
   }
 
   /* ── selection: one highlight shared by the list rows, the suggestion cards and the map ── */
@@ -980,10 +1011,6 @@
     else if (r && !r.approx) text = `<b>${Geo.km(r.distance)}</b> · כ־<b>${Geo.minutes(r.duration)}</b> נסיעה בין התחנות המסומנות`;
     else if (r) text = `בקו ישר, הערכה בלבד: כ־<b>${Geo.km(r.distance)}</b> · <b>${Geo.minutes(r.duration)}</b>. שירות המסלולים לא זמין כרגע.`;
     else text = 'מחשבים מסלול נסיעה…';
-    if (live && state.stops[state.stage + 1] && Geo.placed(state.stops[state.stage + 1])) {
-      const d = Geo.haversine([live.lat, live.lon], [state.stops[state.stage + 1].lat, state.stops[state.stage + 1].lon]);
-      text += ` · ${Geo.km(d)} בקו ישר מהמיקום שלנו עד התחנה הבאה`;
-    }
     if (unplaced) text += unplaced === 1 ? ' · תחנה אחת עוד לא סומנה במפה' : ` · ${unplaced} תחנות עוד לא סומנו במפה`;
     return text;
   }
@@ -1122,58 +1149,227 @@
     currentSpread.querySelector('.dt-result')?.scrollIntoView({block:'nearest'});
   }
 
-  /* ── places near the route ── */
-  async function runSuggest() {
-    const cats = Object.keys(Geo.CATEGORIES).filter(k => state.prefs[k]), pts = placedStops();
-    if (!cats.length) { announce('בחרו לפחות סוג אחד של מקום לחיפוש'); return; }
-    if (!pts.length) { announce('סמנו קודם תחנה אחת לפחות במפה'); return; }
-    if (suggestCtl) suggestCtl.abort();
-    const ctl = suggestCtl = new AbortController(), sig = suggestSig();
-    suggest = {status:'busy', items:[], sig}; selectedId = null;
-    rerender();
+  /* ── places: near us now, or along what is left of the route ── */
+  function paintSuggest() {
+    root.querySelectorAll('[data-suggest-block]').forEach(el => { el.innerHTML = suggestBlock(); });
+  }
+  const NEAR_CACHE = 'daytripping-near-v1';
+  function stepText(st) {
+    if (st.source === 'overpass') return st.endpoint === Geo.OVERPASS[0] ? 'שואלים את שרת המקומות של OpenStreetMap…' : 'השרת הראשי לא ענה, מנסים שרת נוסף…';
+    if (st.source === 'nominatim') return `השרתים עמוסים, אז מחפשים בדרך איטית יותר… (${st.step})`;
+    return 'מחפשים…';
+  }
+  function showStep(ctl, text) {
+    if (suggestCtl !== ctl) return;
+    suggest.step = text;
+    root.querySelectorAll('[data-suggest-status]').forEach(el => { el.textContent = text; });
+  }
+  function writeNearCache(sg) {
     try {
-      const path = routeState.data && !routeState.data.approx ? routeState.data.path : pts.map(x => [x.lat, x.lon]);
-      const radius = Math.max(1000, Math.min(9000, state.detour * 300));
-      const found = await Geo.nearby({path:path.length > 1 ? path : null, point:pts[Math.min(state.stage, pts.length - 1)], categories:cats, radius, signal:ctl.signal});
-      if (suggestCtl !== ctl) return;
-      const items = [];
-      cats.forEach(c => items.push(...found.filter(x => x.cat === c).slice(0, 6)));
-      suggest = {status:'done', items:items.map(x => ({...x, added:false})), sig};
-    } catch {
-      if (suggestCtl !== ctl) return;
-      suggest = {status:'error', items:[], sig};
-    }
+      localStorage.setItem(NEAR_CACHE, JSON.stringify({at:sg.at, origin:{lat:+sg.origin.lat.toFixed(3), lon:+sg.origin.lon.toFixed(3)}, cats:wantedCats(), radius:state.radius, items:sg.items, source:sg.source}));
+    } catch { /* a courtesy for offline moments */ }
+  }
+  function readNearCache(origin, cats) {
+    try {
+      const c = JSON.parse(localStorage.getItem(NEAR_CACHE) || 'null');
+      if (!c || Date.now() - c.at > 86400000 || !cats.every(k => c.cats.includes(k))) return null;
+      if (Geo.haversine([c.origin.lat, c.origin.lon], [origin.lat, origin.lon]) > 3000) return null;
+      const items = c.items.filter(x => cats.includes(x.cat)).map(x => ({...x, off:Geo.haversine([origin.lat, origin.lon], [x.lat, x.lon]), added:false})).sort((a, b) => a.off - b.off);
+      return {items, at:c.at, source:c.source};
+    } catch { return null; }
+  }
+  /* The part of the route still ahead: from where we are (or the current stop) to the end. */
+  function pathAhead() {
+    const pts = placedStops(), r = routeState.data;
+    const full = r && !r.approx ? r.path : pts.map(x => [x.lat, x.lon]);
+    if (full.length < 2) return full;
+    let from = 0;
+    if (live) from = Geo.nearestOnPath(full, [live.lat, live.lon]).index;
+    else if (r && r.waypoints) { const j = pts.indexOf(state.stops[state.stage]); if (j > 0) from = r.waypoints[j] || 0; }
+    const rest = full.slice(from);
+    return rest.length > 1 ? rest : full;
+  }
+  function finishSuggest(ctl) {
     suggestCtl = null;
     rerender();
-    currentSpread.querySelector('.dt-suggest, .dt-warn')?.scrollIntoView({block:'nearest'});
-    announce(suggest.status === 'done' ? (suggest.items.length ? `נמצאו ${suggest.items.length} הצעות לאורך המסלול` : 'לא נמצאו הצעות בטווח הזה') : 'החיפוש לא הצליח כרגע');
+    const pts = suggest.items.slice(0, 14);
+    if (pts.length) mapInstances().forEach(m => m.fitTo(suggest.mode === 'now' && suggest.origin ? [suggest.origin, ...pts] : pts));
+    currentSpread.querySelector('.dt-near-from, .dt-warn')?.scrollIntoView({block:'nearest', behavior:reduced.matches ? 'auto' : 'smooth'});
+    const n = suggest.items.length;
+    announce(suggest.status === 'done' ? (n ? `נמצאו ${n} מקומות ${suggest.mode === 'now' ? 'בסביבה' : 'לאורך המסלול'}` : 'לא נמצאו מקומות בטווח הזה') : 'החיפוש לא הצליח כרגע');
+  }
+  async function runNearNow() {
+    const cats = wantedCats();
+    if (!cats.length) { announce('בחרו לפחות סוג אחד של מקום'); return; }
+    if (suggestCtl) suggestCtl.abort();
+    const ctl = suggestCtl = new AbortController();
+    suggest = {status:'busy', items:[], sig:'', mode:'now', step:'מאתרים את המיקום שלנו…'};
+    suggest.sig = suggestSig(); selectedId = null;
+    rerender();
+    let origin = null;
+    try {
+      const fix = await waitForFix(20000);
+      origin = {lat:fix.lat, lon:fix.lon, label:'המיקום שלנו', accuracy:fix.accuracy};
+    } catch (reason) {
+      const here = currentPlacedStop();
+      if (here) origin = {lat:here.lat, lon:here.lon, label:`התחנה ״${here.name}״`, fallback:String(reason || 'none')};
+    }
+    if (suggestCtl !== ctl) return;
+    if (!origin) { suggest = {...suggest, status:'error', error:'nolocation'}; finishSuggest(ctl); return; }
+    suggest.origin = origin;
+    showStep(ctl, 'מחפשים מקומות בסביבה…');
+    try {
+      const r = await Geo.nearby({point:origin, categories:cats, radius:state.radius * 1000, signal:ctl.signal, perCategory:8, onStep:st => showStep(ctl, stepText(st))});
+      if (suggestCtl !== ctl) return;
+      suggest = {status:'done', items:r.items.map(x => ({...x, added:false})), sig:suggest.sig, mode:'now', origin, source:r.source, at:Date.now()};
+      writeNearCache(suggest);
+    } catch {
+      if (suggestCtl !== ctl) return;
+      const cached = readNearCache(origin, cats);
+      suggest = cached ? {status:'done', items:cached.items, sig:suggest.sig, mode:'now', origin, source:cached.source, at:cached.at, cached:true}
+        : {status:'error', items:[], sig:suggest.sig, mode:'now', origin, error:'service'};
+    }
+    finishSuggest(ctl);
+  }
+  async function runSuggest() {
+    const cats = wantedCats(), pts = placedStops();
+    if (!cats.length) { announce('בחרו לפחות סוג אחד של מקום'); return; }
+    if (!pts.length) { announce('סמנו קודם תחנה אחת לפחות במפה'); return; }
+    if (suggestCtl) suggestCtl.abort();
+    const ctl = suggestCtl = new AbortController();
+    suggest = {status:'busy', items:[], sig:'', mode:'route', step:'מחפשים לאורך המסלול…'};
+    suggest.sig = suggestSig(); selectedId = null;
+    rerender();
+    try {
+      const path = pathAhead();
+      const radius = Math.max(1000, Math.min(9000, state.detour * 300));
+      const r = await Geo.nearby({path:path.length > 1 ? path : null, point:currentPlacedStop() || pts[0], categories:cats, radius, signal:ctl.signal, perCategory:6, onStep:st => showStep(ctl, stepText(st))});
+      if (suggestCtl !== ctl) return;
+      suggest = {status:'done', items:r.items.map(x => ({...x, added:false})), sig:suggest.sig, mode:'route', source:r.source, at:Date.now()};
+    } catch {
+      if (suggestCtl !== ctl) return;
+      suggest = {status:'error', items:[], sig:suggest.sig, mode:'route', error:'service'};
+    }
+    finishSuggest(ctl);
   }
 
-  /* ── "us", live: only when asked, never stored, never sent anywhere ── */
-  function stopLive(message) {
-    if (liveWatch != null) navigator.geolocation.clearWatch(liveWatch);
-    liveWatch = null; live = null;
-    invalidateMaps(); paintRoute();
-    if (message) announce(message);
-    root.querySelectorAll('[data-action="locate"]').forEach(b => { b.setAttribute('aria-pressed', 'false'); b.textContent = 'המיקום שלנו עכשיו'; });
+  /* ── "us", live: the phone's location on both maps and in the plans. Kept in memory only (never saved);
+     it leaves the phone only as the starting point of a search or a route the family asks for. ── */
+  const nativeLocation = () => { try { const app = nativeApp(); return app && app.locationStatus ? JSON.parse(app.locationStatus()) : null; } catch { return null; } };
+  function settleWaiters(fix, reason) {
+    const list = fixWaiters; fixWaiters = [];
+    list.forEach(w => { clearTimeout(w.timer); if (fix) w.resolve(fix); else w.reject(reason); });
   }
-  function toggleLive() {
-    if (liveWatch != null) { stopLive('מעקב המיקום הופסק'); return; }
-    if (!navigator.geolocation) { announce('הדפדפן הזה לא מאפשר לאתר מיקום'); return; }
-    announce('מבקשים אישור לגשת למיקום…');
-    let first = true;
+  function waitForFix(ms) {
+    if (live && Date.now() - live.at < 120000) return Promise.resolve(live);
+    if (!navigator.geolocation) return Promise.reject('unsupported');
+    return new Promise((resolve, reject) => {
+      const w = {resolve, reject};
+      w.timer = setTimeout(() => { fixWaiters = fixWaiters.filter(x => x !== w); reject(liveError || 'timeout'); }, ms);
+      fixWaiters.push(w);
+      startLive({quiet:true});
+    });
+  }
+  function pauseLive() {
+    if (liveWatch != null) navigator.geolocation.clearWatch(liveWatch);
+    liveWatch = null;
+  }
+  function startLive({quiet = false} = {}) {
+    if (liveWatch != null) return;
+    if (!navigator.geolocation) { liveError = 'unsupported'; paintLive(); settleWaiters(null, 'unsupported'); return; }
+    const phone = nativeLocation();
+    if (phone && phone.enabled === false) { liveError = 'off'; paintLive(); settleWaiters(null, 'off'); return; }
+    liveError = '';
+    let first = !live;
+    if (!quiet) announce('מאתרים את המיקום שלנו…');
     liveWatch = navigator.geolocation.watchPosition(pos => {
-      live = {lat:pos.coords.latitude, lon:pos.coords.longitude, accuracy:pos.coords.accuracy};
-      invalidateMaps(); paintRoute();
+      const c = pos.coords;
+      live = {lat:c.latitude, lon:c.longitude, accuracy:c.accuracy || 0, at:Date.now()};
+      liveError = '';
+      if (!state.prefs.live) { state.prefs.live = true; save(); }
       if (first) {
-        first = false;
-        mapInstances().forEach(m => m.reveal(live.lat, live.lon));
-        announce('המיקום שלנו סומן במפה');
-        root.querySelectorAll('[data-action="locate"]').forEach(b => { b.setAttribute('aria-pressed', 'true'); b.textContent = 'הפסקת מעקב מיקום'; });
-      }
+        first = false; following = true;
+        mapInstances().forEach(m => m.focus(live.lat, live.lon, Math.max(13, Math.min(15, m.view ? m.view.zoom : 13))));
+        if (!quiet) announce('המיקום שלנו מסומן במפה');
+      } else if (following) mapInstances().forEach(m => m.reveal(live.lat, live.lon));
+      updateEta();
+      invalidateMaps(); paintLive();
+      settleWaiters(live);
     }, err => {
-      stopLive(err.code === 1 ? 'לא ניתן אישור למיקום. אפשר לסמן את התחנות ידנית במפה.' : 'לא הצלחנו לאתר את המיקום כרגע');
-    }, {enableHighAccuracy:true, maximumAge:10000, timeout:25000});
+      if (err.code === 1) {
+        pauseLive(); liveError = 'denied';
+        if (state.prefs.live) { state.prefs.live = false; save(); }
+        settleWaiters(null, 'denied');
+      } else {
+        const phoneNow = nativeLocation();
+        liveError = phoneNow && phoneNow.enabled === false ? 'off' : (err.code === 3 ? 'timeout' : 'unavailable');
+        if (liveError === 'off') { pauseLive(); settleWaiters(null, 'off'); }
+      }
+      paintLive();
+    }, {enableHighAccuracy:true, maximumAge:15000, timeout:30000});
+    paintLive();
+  }
+  function stopLive(message) {
+    pauseLive();
+    live = null; liveEta = null; liveError = ''; following = true;
+    if (state.prefs.live) { state.prefs.live = false; save(); }
+    settleWaiters(null, 'stopped');
+    invalidateMaps(); paintLive();
+    if (message) announce(message);
+  }
+  /* The location button on the maps: start; when the map has wandered off, come back to us; otherwise stop. */
+  function locateControl() {
+    if (live && liveWatch != null) {
+      if (!following) { following = true; mapInstances().forEach(m => m.focus(live.lat, live.lon)); invalidateMaps(); paintLive(); return; }
+      stopLive('הפסקנו להציג את המיקום'); return;
+    }
+    liveError = ''; following = true;
+    startLive();
+  }
+  /* Driving time from where we are to the next stop: asked again after a kilometre or three minutes. */
+  function updateEta() {
+    const next = nextPlacedStop();
+    if (!live || !next) { liveEta = null; return; }
+    const moved = etaJob.lat ? Geo.haversine([etaJob.lat, etaJob.lon], [live.lat, live.lon]) : Infinity;
+    if (etaJob.ctl || (etaJob.id === next.id && moved < 1000 && Date.now() - etaJob.at < 180000)) return;
+    const ctl = new AbortController();
+    etaJob = {at:Date.now(), lat:live.lat, lon:live.lon, id:next.id, ctl};
+    Geo.route([{lat:live.lat, lon:live.lon}, next], {signal:ctl.signal})
+      .then(r => { liveEta = {id:next.id, distance:r.distance, duration:r.duration}; })
+      .catch(() => { if (liveEta && liveEta.id !== next.id) liveEta = null; })
+      .finally(() => { if (etaJob.ctl === ctl) etaJob.ctl = null; paintLive(); });
+  }
+  const roundAccuracy = a => a < 100 ? Math.max(5, Math.round(a / 10) * 10) : Math.round(a / 50) * 50;
+  function liveHTML() {
+    const app = nativeApp();
+    if (live) {
+      const next = nextPlacedStop(), lines = [`<b>${usIcon} המיקום שלנו מוצג במפה</b> <span class="dt-small">דיוק כ־${Geo.km(roundAccuracy(live.accuracy))}${following ? '' : ' · המפה לא עוקבת כרגע'}</span>`];
+      let extra = '';
+      if (next) {
+        const air = Geo.haversine([live.lat, live.lon], [next.lat, next.lon]);
+        if (air < Math.max(350, Math.min(1000, live.accuracy))) { lines.push(`<span class="dt-arrive">נראה שהגענו ל״${esc(next.name)}״.</span>`); extra = button('כן, הגענו', 'arrived:' + next.id, 'accent'); }
+        else {
+          const eta = liveEta && liveEta.id === next.id ? liveEta : null;
+          lines.push(`עד ״${esc(next.name)}״: ${eta ? `<b>${Geo.km(eta.distance)}</b> · כ־<b>${Geo.minutes(eta.duration)}</b> נסיעה` : `${Geo.km(air)} בקו ישר`}`);
+        }
+      }
+      return `<div class="dt-live on">${lines.map(l => `<p>${l}</p>`).join('')}<div class="dt-controls">${extra}${following ? '' : button('חזרה למיקום שלנו', 'follow', 'secondary')}${button('הסתרת המיקום', 'locateoff', 'secondary')}</div></div>`;
+    }
+    if (liveWatch != null) return `<div class="dt-live wait"><p role="status">${liveError === 'timeout' || liveError === 'unavailable' ? 'מחפשים קליטת מיקום… בשטח פתוח זה מהיר יותר.' : 'מאתרים את המיקום שלנו…' + (app ? ' בפעם הראשונה הטלפון ישאל אם לאשר.' : '')}</p></div>`;
+    if (liveError === 'denied') return `<div class="dt-live err"><p><b>אין אישור למיקום.</b> ${app ? 'אפשר לאשר בהגדרות האפליקציה: הרשאות ← מיקום ← לאשר בזמן השימוש.' : 'אפשר לאשר מיקום בהגדרות האתר בדפדפן.'}</p><div class="dt-controls">${app && app.openAppSettings ? button('פתיחת ההגדרות', 'opensettings', 'secondary') : ''}${button('לנסות שוב', 'locate', 'secondary')}</div></div>`;
+    if (liveError === 'off') return `<div class="dt-live err"><p><b>המיקום כבוי בטלפון.</b> צריך להדליק אותו כדי שהמפה תדע איפה אנחנו.</p><div class="dt-controls">${app && app.openLocationSettings ? button('הדלקת המיקום', 'openlocation', 'secondary') : ''}${button('לנסות שוב', 'locate', 'secondary')}</div></div>`;
+    if (liveError === 'unsupported') return '<div class="dt-live err"><p>המכשיר הזה לא מאפשר לאתר מיקום.</p></div>';
+    return `<div class="dt-live"><div class="dt-controls">${button('להציג את המיקום שלנו', 'locate', 'secondary')}</div><p class="dt-small">כשמאשרים, המפה עוקבת אחרינו, מראה כמה נשאר לתחנה הבאה ומוצאת מקומות לידנו. המיקום לא נשמר.</p></div>`;
+  }
+  /* Repaint the live blocks only when their words changed, and keep the keyboard focus where it was. */
+  function paintLive() {
+    const html = liveHTML();
+    root.querySelectorAll('[data-live-status]').forEach(el => {
+      if (el._html === html) return;
+      const focused = el.contains(document.activeElement) ? document.activeElement.dataset.action : null;
+      el.innerHTML = html; el._html = html;
+      if (focused) el.querySelector(`[data-action="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+    });
   }
 
   /* ───────────── Photos (IndexedDB, with an honest session-only fallback) ───────────── */
@@ -1206,22 +1402,158 @@
       photosReady = true;
       if (busy) layoutDirty = true; else if (cursor >= 14 && cursor <= 17) refresh();
     } catch { photosReady = true; /* no IndexedDB here: photos stay session-only */ }
+    pullNativePhotos();
   }
-  const decodeImage = url => new Promise((resolve, reject) => { const i = new Image(); i.onload = resolve; i.onerror = reject; i.src = url; });
-  async function importPhotos(files, day) {
-    let count = 0, temporary = false, rejected = 0;
-    for (const file of files) {
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 20 * 1024 * 1024) { rejected++; continue; }
-      const url = URL.createObjectURL(file);
-      try { await decodeImage(url); } catch { URL.revokeObjectURL(url); rejected++; continue; }
-      const p = {id:uid(), day, file, name:file.name};
-      let persisted = true;
-      try { await photoWrite('put', p); } catch { temporary = true; persisted = false; }
-      photos.push({...p, url, persisted}); count++;
-    }
+  /* Every photo is redrawn once when it arrives: upright (the camera's turn applied), at most 2400 px on its long side,
+     as a JPEG without the camera's hidden details, so the location a phone writes into a photo never enters the book.
+     That keeps the album quick and the booklet small. */
+  const PHOTO_EDGE = 2400;
+  const isHeic = f => /hei[cf]/i.test(f.type || '') || /\.(heic|heif)$/i.test(f.name || '');
+  async function normalizePhoto(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image();
+      img.src = url;
+      await img.decode();
+      const w0 = img.naturalWidth, h0 = img.naturalHeight;
+      if (!w0 || !h0) throw new Error('empty image');
+      const scale = Math.min(1, PHOTO_EDGE / Math.max(w0, h0));
+      const w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fbf6e8'; ctx.fillRect(0, 0, w, h);     // a transparent picture lands on paper, not on black
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, 0, 0, w, h);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .86));
+      canvas.width = canvas.height = 0;
+      if (!blob) throw new Error('encode failed');
+      return {blob, w, h};
+    } finally { URL.revokeObjectURL(url); }
+  }
+  /* Keeps one photo: on the device (IndexedDB) when possible, otherwise for this visit only. */
+  let askedPersist = false;
+  async function addPhoto({id, day, blob, name, w, h}) {
+    const p = {id, day, file:blob, name:name || 'photo.jpg', w, h, added:Date.now()};
+    let persisted = true;
+    try { await photoWrite('put', p); } catch { persisted = false; }
+    if (persisted && !askedPersist && navigator.storage && navigator.storage.persist) { askedPersist = true; navigator.storage.persist().catch(() => {}); }
+    photos.push({...p, url:URL.createObjectURL(blob), persisted});
+    return persisted;
+  }
+  function photoStatus(text) {
+    document.querySelectorAll('[data-photo-status]').forEach(el => { el.textContent = text; });
+  }
+  const photoCountText = n => n === 1 ? 'תמונה אחת נוספה' : `${n} תמונות נוספו`;
+  function photosArrived(day, added, temporary, notes) {
     if (busy) layoutDirty = true; else refresh();
-    const added = count === 0 ? 'לא נוספו תמונות' : count === 1 ? 'תמונה אחת נוספה' : `${count} תמונות נוספו`;
-    announce(added + (count ? (temporary ? ' · זמניות עד סגירת הדף' : ' ונשמרו במכשיר') : '') + (rejected ? ` · ${rejected} קבצים לא נתמכים או גדולים מדי` : ''));
+    const where = added ? ` לאלבום של יום ${day}` : '';
+    const text = (added ? photoCountText(added) + where + (temporary ? ' · זמניות עד סגירת הדף' : '') : 'לא נוספו תמונות') + notes.map(x => ' · ' + x).join('');
+    photoStatus(text);
+    announce(text);
+    if (added && !$('dt-overlay').hidden && $('dt-overlay').querySelector('[data-photo-dialog]')) closeDialog();
+  }
+  /* The browser's way: files from the photo picker or the camera, one at a time. */
+  async function importPhotos(files, day) {
+    let added = 0, temporary = false, heic = 0, broken = 0, huge = 0;
+    const list = files.filter(f => f && f.size);
+    for (const [i, file] of list.entries()) {
+      photoStatus(list.length > 1 ? `מכינים את התמונות… ${i + 1} מתוך ${list.length}` : 'מכינים את התמונה…');
+      if (file.size > 60 * 1024 * 1024) { huge++; continue; }
+      try {
+        const {blob, w, h} = await normalizePhoto(file);
+        if (!(await addPhoto({id:uid(), day, blob, name:file.name, w, h}))) temporary = true;
+        added++;
+      } catch { if (isHeic(file)) heic++; else broken++; }
+    }
+    const notes = [];
+    if (heic) notes.push(heic === 1 ? 'תמונת HEIC אחת לא נפתחת בדפדפן הזה (באפליקציה היא כן נפתחת)' : `${heic} תמונות HEIC לא נפתחות בדפדפן הזה (באפליקציה הן כן נפתחות)`);
+    if (broken) notes.push(broken === 1 ? 'קובץ אחד לא נפתח כתמונה' : `${broken} קבצים לא נפתחו כתמונה`);
+    if (huge) notes.push(huge === 1 ? 'קובץ אחד גדול מדי' : `${huge} קבצים גדולים מדי`);
+    photosArrived(day, added, temporary, notes);
+  }
+
+  /* The Android app's way: the phone's own photo picker and camera. The phone makes each photo small and upright
+     (HEIC included), keeps it in the app's private folder until the book has stored it, and only then lets it go,
+     so a photo survives even when Android closes the app while the camera is open. */
+  const nativePhotos = () => { const app = nativeApp(); return app && typeof app.pickPhotos === 'function' ? app : null; };
+  const nativeSeen = new Set();
+  let nativePulling = false, nativeAgain = false, nativeFailed = 0;
+  async function pullNativePhotos() {
+    const app = nativePhotos();
+    if (!app || !photosReady) return;
+    if (nativePulling) { nativeAgain = true; return; }
+    nativePulling = true;
+    let added = 0, temporary = false, failed = 0, lastDay = state.albumDay;
+    try {
+      do {
+        nativeAgain = false;
+        let pending = {items:[]};
+        try { pending = JSON.parse(app.pendingPhotos()) || pending; } catch { /* nothing waiting */ }
+        for (const item of pending.items || []) {
+          if (!item || !/^[\w-]{1,64}$/.test(item.id) || nativeSeen.has(item.id)) continue;
+          nativeSeen.add(item.id);
+          const id = 'n-' + item.id;
+          if (photos.some(p => p.id === id && p.persisted)) { app.ackPhoto(item.id); continue; }
+          try {
+            const res = await fetch('/__incoming/' + item.id + '.jpg', {cache:'no-store'});
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const blob = await res.blob();
+            const day = days.includes(item.day) ? item.day : state.albumDay;
+            const kept = await addPhoto({id, day, blob, name:item.name, w:item.w, h:item.h});
+            if (kept) app.ackPhoto(item.id); else temporary = true;   // not stored here: the phone keeps it for the next visit
+            added++; lastDay = day;
+          } catch { nativeSeen.delete(item.id); failed++; }
+        }
+      } while (nativeAgain);
+    } finally { nativePulling = false; }
+    const notes = [];
+    failed += nativeFailed; nativeFailed = 0;
+    if (failed) notes.push(failed === 1 ? 'תמונה אחת לא נפתחה' : `${failed} תמונות לא נפתחו`);
+    if (added || notes.length) photosArrived(lastDay, added, temporary, notes);
+  }
+  /* Called by the app: {type:'busy', done, total} while photos are prepared, then {type:'ready', failed},
+     or {type:'cancelled'} / {type:'nocamera'} / {type:'nopicker'}. */
+  window.dtNativePhotos = ev => {
+    ev = ev || {};
+    if (ev.type === 'busy') photoStatus(ev.total > 1 ? `מכינים את התמונות… ${Math.min(ev.done + 1, ev.total)} מתוך ${ev.total}` : 'מכינים את התמונה…');
+    else if (ev.type === 'ready') { nativeFailed += ev.failed || 0; pullNativePhotos(); }
+    else if (ev.type === 'cancelled') photoStatus('');
+    else if (ev.type === 'nocamera') { photoStatus('לא נמצאה בטלפון אפליקציית מצלמה'); announce('לא נמצאה בטלפון אפליקציית מצלמה'); }
+    else if (ev.type === 'nopicker') { photoStatus('לא נמצא בטלפון בוחר תמונות'); announce('לא נמצא בטלפון בוחר תמונות'); }
+  };
+  function startNativePhotos(kind, day) {
+    const app = nativePhotos();
+    if (!app) return false;
+    const answer = String(kind === 'shot' ? app.takePhoto(day) : app.pickPhotos(day));
+    if (!answer.startsWith('ok')) {
+      const text = answer === 'err:nocamera' ? 'לא נמצאה בטלפון אפליקציית מצלמה' : 'לא הצלחנו לפתוח את התמונות של הטלפון';
+      photoStatus(text); announce(text);
+      return true;
+    }
+    photoStatus(kind === 'shot' ? 'המצלמה נפתחה…' : 'בוחרים תמונות…');
+    return true;
+  }
+  /* The two ways in, the same on the photos page and in the album's "add" menu. */
+  function photoButtons(day, where) {
+    const app = nativePhotos();
+    if (app) {
+      const camera = String(app.cameraAvailable ? app.cameraAvailable() : 'true') !== 'false';
+      return `<div class="dt-photo-ways">
+        <button type="button" class="dt-upload" data-action="photopick:${esc(day)}:${where}"><span class="dt-upload-symbol">+</span><strong>בחירה מהגלריה</strong><span class="dt-small">אפשר לבחור כמה תמונות יחד</span></button>
+        ${camera ? `<button type="button" class="dt-upload dt-camera-app" data-action="photoshot:${esc(day)}:${where}"><span class="dt-upload-symbol" aria-hidden="true">◉</span><strong>צילום עכשיו</strong><span class="dt-small">המצלמה של הטלפון, והתמונה נכנסת ישר לספר</span></button>` : ''}
+      </div>`;
+    }
+    return `<div class="dt-photo-ways">
+      <label class="dt-upload"><span class="dt-upload-symbol">+</span><strong>בחירת תמונות</strong><span class="dt-small">מהגלריה או מהקבצים · כמה יחד</span><input type="file" accept="image/*" multiple data-photo-input data-day="${esc(day)}"></label>
+      <label class="dt-upload dt-camera"><span class="dt-upload-symbol" aria-hidden="true">◉</span><strong>צילום עכשיו</strong><span class="dt-small">פותח את המצלמה, והתמונה נכנסת ישר לספר</span><input type="file" accept="image/*" capture="environment" data-photo-input data-day="${esc(day)}"></label>
+    </div>`;
+  }
+  function photoDialog() {
+    const day = state.albumDay;
+    openDialog(`<div data-photo-dialog><h2>תמונה לעמוד</h2><p class="dt-small">התמונה תיכנס לעמוד של יום ${esc(day)} ולתמונות שלכם. אפשר להזיז ולסובב אותה אחר כך.</p>
+      ${photoButtons(day, 'album')}<p class="dt-small dt-photo-status" role="status" data-photo-status></p>
+      <div class="dt-controls">${button('סגירה', 'close', 'secondary')}</div></div>`);
   }
 
   /* ───────────── Booklet: export the book as a designed A5 PDF ───────────── */
@@ -1314,6 +1646,121 @@
     } finally { if (exporting === ctl) exporting = null; }
   }
 
+  /* ───────────── System check: what works on this phone, in plain words, and a short report to send ───────────── */
+  let checkReport = '';
+  const withTimeout = (promise, ms) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
+  async function timed(fn) { const t0 = performance.now(); const value = await fn(); return {value, ms:Math.round(performance.now() - t0)}; }
+  async function systemCheck() {
+    const app = nativeApp();
+    openDialog(`<div data-syscheck><h2>בדיקת מערכת</h2><p class="dt-small">בודקים מה עובד בטלפון הזה. זה לוקח עד חצי דקה. אם הטלפון ישאל על מיקום, אפשר לאשר.</p>
+      <ul class="dt-check-list" data-check-list></ul><p class="dt-small" role="status" data-check-status>בודקים…</p>
+      <div class="dt-controls">${button('העתקת הדוח', 'checkcopy', 'secondary')}${button('שיתוף הדוח', 'checkshare', 'secondary')}${button('סגירה', 'close', 'accent')}</div></div>`);
+    const box = $('dt-overlay').querySelector('[data-syscheck]');
+    const list = box.querySelector('[data-check-list]');
+    const lines = [`Daytripping · בדיקת מערכת · ${new Date().toLocaleString('he-IL')}`];
+    const mark = {ok:'✓', warn:'!', bad:'✗', info:'·'};
+    const row = (label, status, detail) => {
+      if (!box.isConnected) return;
+      const li = document.createElement('li');
+      li.className = 'dt-check ' + status;
+      li.innerHTML = `<span class="dt-check-mark" aria-hidden="true">${mark[status]}</span><span><b>${esc(label)}</b> ${esc(detail)}</span>`;
+      list.append(li);
+      lines.push(`${mark[status]} ${label}: ${detail}`);
+    };
+    const chrome = (navigator.userAgent.match(/Chrome\/([\d.]+)/) || [])[1];
+    let version = 'אתר בדפדפן';
+    try { if (app && app.appVersion) version = 'אפליקציית Android ' + app.appVersion(); } catch { /* older app */ }
+    row('גרסה', 'info', `${version} · ספר ${BOOK_VERSION}${chrome ? ' · מנוע Chrome ' + chrome.split('.')[0] : ''}`);
+    row('חיבור לאינטרנט', navigator.onLine ? 'ok' : 'bad', navigator.onLine ? 'מחובר' : 'אין חיבור כרגע. המפה, המסלול וההצעות צריכים אינטרנט.');
+
+    // map tiles: the source in use and one real tile
+    if (MapKit && MapKit.source) {
+      const src = MapKit.source();
+      try {
+        const {ms} = await timed(async () => {
+          const res = await withTimeout(fetch(src.url.replace('{z}', '3').replace('{x}', '4').replace('{y}', '3'), {mode:'cors', credentials:'omit', referrerPolicy:'strict-origin-when-cross-origin'}), 12000);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          await res.blob();
+        });
+        row('מפה', 'ok', `האריחים נטענים (${src.id === 'osm' ? 'OpenStreetMap' : src.id === 'carto' ? 'CARTO, המקור החלופי' : src.id}, ${ms} מ״ש)`);
+      } catch (error) { row('מפה', 'bad', `אריחי המפה לא נטענים (${error.message}). המסלול והתחנות עדיין עובדים בלי הרקע.`); }
+    }
+    try {
+      const {ms} = await timed(() => Geo.route([{lat:32.0853, lon:34.7818}, {lat:32.0944, lon:34.7741}], {signal:AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined}));
+      row('מסלולי נסיעה', 'ok', `שירות המסלולים עונה (${ms} מ״ש)`);
+    } catch (error) { row('מסלולי נסיעה', 'bad', `שירות המסלולים לא עונה (${error.message || 'שגיאה'}). המסלול יוצג בקו ישר.`); }
+    try {
+      const {value, ms} = await timed(() => Geo.search('חיפה', {signal:AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined}));
+      row('חיפוש מקומות', value.length ? 'ok' : 'warn', value.length ? `החיפוש עונה (${ms} מ״ש)` : 'החיפוש ענה בלי תוצאות');
+    } catch (error) { row('חיפוש מקומות', 'bad', `החיפוש לא עונה (${error.message || 'שגיאה'})`); }
+    // the places servers, one by one, with the smallest possible question
+    const answers = [];
+    for (const endpoint of Geo.OVERPASS) {
+      try {
+        const res = await withTimeout(fetch(endpoint, {method:'POST', credentials:'omit', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'data=' + encodeURIComponent('[out:json][timeout:8];node(32.08,34.78,32.081,34.781);out 1;')}), 12000);
+        const data = res.ok ? await res.json().catch(() => null) : null;
+        answers.push(data && Array.isArray(data.elements) ? 'ok' : 'down');
+      } catch { answers.push('down'); }
+    }
+    const alive = answers.filter(x => x === 'ok').length;
+    row('הצעות בסביבה', alive ? 'ok' : 'warn', alive ? `${alive} מתוך ${answers.length} שרתי המקומות עונים` : 'שרתי המקומות לא עונים כרגע; ההצעות יגיעו בחיפוש החלופי, האיטי יותר');
+
+    // location: permission, the phone's switch, and one real fix (its accuracy only, never the place)
+    let phone = null;
+    try { phone = app && app.locationStatus ? JSON.parse(app.locationStatus()) : null; } catch { phone = null; }
+    if (phone) row('הרשאת מיקום', phone.permission === 'granted' ? 'ok' : 'warn', phone.permission === 'granted' ? (phone.precise ? 'מאושרת, מיקום מדויק' : 'מאושרת, מיקום משוער בלבד') : phone.permission === 'denied' ? 'לא אושרה. אפשר לאשר בהגדרות האפליקציה.' : 'עוד לא נשאלנו');
+    if (phone && phone.enabled === false) row('המיקום בטלפון', 'bad', 'כבוי. צריך להדליק אותו בהגדרות.');
+    else if (live && Date.now() - live.at < 60000) row('המיקום שלנו', 'ok', `נמצא, בדיוק של כ־${Geo.km(roundAccuracy(live.accuracy))} (מהמעקב שפועל עכשיו)`);
+    else if (navigator.geolocation) {
+      try {
+        const pos = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, {enableHighAccuracy:true, timeout:20000, maximumAge:60000}));
+        row('המיקום שלנו', 'ok', `נמצא, בדיוק של כ־${Geo.km(roundAccuracy(pos.coords.accuracy || 0))}`);
+      } catch (error) {
+        row('המיקום שלנו', 'bad', error.code === 1 ? 'אין הרשאה למיקום' : error.code === 3 ? 'לא התקבל מיקום בזמן (אולי בתוך מבנה)' : 'המיקום לא זמין כרגע');
+      }
+    } else row('המיקום שלנו', 'bad', 'המכשיר לא מאפשר לאתר מיקום');
+
+    // camera and photos
+    try {
+      if (app && app.cameraAvailable) row('מצלמה', app.cameraAvailable() === 'false' ? 'bad' : 'ok', app.cameraAvailable() === 'false' ? 'לא נמצאה מצלמה בטלפון' : 'יש מצלמה; הצילום נפתח באפליקציית המצלמה של הטלפון');
+      else if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+        const cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput').length;
+        row('מצלמה', cams ? 'ok' : 'warn', cams ? 'יש מצלמה במכשיר' : 'לא נמצאה מצלמה (במחשב זה רגיל)');
+      }
+    } catch { row('מצלמה', 'warn', 'לא הצלחנו לבדוק'); }
+    try {
+      const db = await withTimeout(openDB(), 5000);
+      const count = await new Promise((resolve, reject) => { const r = db.transaction('photos', 'readonly').objectStore('photos').count(); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+      let space = '';
+      if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); space = ` · בשימוש ${(e.usage / 1048576).toFixed(1)} MB`; }
+      row('תמונות', 'ok', `${count === 1 ? 'תמונה אחת שמורה' : count + ' תמונות שמורות'} במכשיר${space}`);
+    } catch { row('תמונות', 'bad', 'האחסון המקומי לא זמין; תמונות יישמרו רק עד סגירת הדף'); }
+    try { if (nativePhotos()) { const n = (JSON.parse(nativePhotos().pendingPhotos()).items || []).length; if (n) row('תמונות שממתינות', 'warn', `${n} תמונות מוכנות בטלפון ועוד לא נכנסו לספר`); } } catch { /* nothing waiting */ }
+    row('שמירת הרשימות', storageAvailable ? 'ok' : 'bad', storageAvailable ? 'נשמרות במכשיר' : 'השמירה חסומה; השינויים זמניים');
+
+    checkReport = lines.join('\n');
+    const status = box.querySelector('[data-check-status]');
+    if (status) status.textContent = 'הבדיקה הסתיימה. אם משהו מסומן ב־✗, אפשר לשלוח את הדוח.';
+    announce('בדיקת המערכת הסתיימה');
+  }
+  async function copyReport() {
+    if (!checkReport) { announce('הבדיקה עוד רצה'); return; }
+    const app = nativeApp();
+    try {
+      if (app && app.copyText) app.copyText(checkReport); else await navigator.clipboard.writeText(checkReport);
+      announce('הדוח הועתק');
+    } catch { announce('לא הצלחנו להעתיק. אפשר לסמן את הטקסט ולהעתיק ידנית.'); }
+  }
+  async function shareReport() {
+    if (!checkReport) { announce('הבדיקה עוד רצה'); return; }
+    const app = nativeApp();
+    try {
+      if (app && app.shareText) { app.shareText('Daytripping · בדיקת מערכת', checkReport); return; }
+      if (navigator.share) { await navigator.share({title:'Daytripping · בדיקת מערכת', text:checkReport}); return; }
+      await copyReport();
+    } catch (error) { if (!error || error.name !== 'AbortError') copyReport(); }
+  }
+
   /* ───────────── Events ───────────── */
   root.addEventListener('click', async e => {
     const t = e.target.closest('[data-action]');
@@ -1325,10 +1772,14 @@
     if (busy) return;
     if (action === 'listgroup') { if (['pack', 'morning'].includes(args[0])) packGroup = args[0]; else shoppingGroup = args[0]; refresh(); }
     else if (action === 'advance') {
-      state.stage = (state.stage + 1) % state.stops.length; save(); refresh();
+      state.stage = (state.stage + 1) % state.stops.length; save(); liveEta = null; updateEta(); refresh();
       const here = state.stops[state.stage];
       announce(`אנחנו ב״${here.name}״`);
-      if (Geo.placed(here)) mapInstances().forEach(m => m.reveal(here.lat, here.lon));
+      if (Geo.placed(here) && !(live && following)) mapInstances().forEach(m => m.reveal(here.lat, here.lon));
+    }
+    else if (action === 'arrived') {
+      const i = state.stops.findIndex(x => x.id === args.join(':'));
+      if (i >= 0) { state.stage = i; save(); liveEta = null; updateEta(); refresh(); announce(`הגענו ל״${state.stops[i].name}״`); }
     }
     else if (action === 'stop') select(args.join(':'))
     else if (action === 'stopup') moveStopBy(args[0], -1)
@@ -1336,7 +1787,12 @@
     else if (action === 'stopedit') editStopDialog(args[0])
     else if (action === 'stopplace') startPlacing(args[0])
     else if (action === 'addplace') startPlacing(null)
-    else if (action === 'locate') toggleLive()
+    else if (action === 'locate') { pauseLive(); liveError = ''; following = true; startLive(); paintLive(); }
+    else if (action === 'locateoff') stopLive('הפסקנו להציג את המיקום')
+    else if (action === 'follow') { following = true; if (live) mapInstances().forEach(m => m.focus(live.lat, live.lon)); invalidateMaps(); paintLive(); }
+    else if (action === 'opensettings') { try { nativeApp().openAppSettings(); } catch { announce('אפשר לאשר מיקום בהגדרות הטלפון: אפליקציות ← Daytripping ← הרשאות'); } }
+    else if (action === 'openlocation') { try { nativeApp().openLocationSettings(); } catch { announce('אפשר להדליק מיקום בהגדרות הטלפון'); } }
+    else if (action === 'nearnow') runNearNow()
     else if (action === 'stopremove') {
       const s = state.stops.find(x => x.id === args[0]);
       if (s) openDialog(`<h2>להסיר את התחנה?</h2><p>״${esc(s.name)}״ תוסר מהמסלול. אפשר להוסיף אותה שוב בכל רגע.</p><div class="dt-controls">${button('ביטול', 'close', 'secondary')}${button('הסרת התחנה', 'confirmstop:' + s.id, 'accent')}</div>`);
@@ -1388,6 +1844,14 @@
       photos = photos.filter(x => x.id !== id); closeDialog(); refresh(); announce('התמונה הוסרה מהספר');
     }
     else if (action === 'close') closeDialog();
+    else if (action === 'photopick' || action === 'photoshot') {
+      const where = args[args.length - 1];
+      const day = where === 'page' ? (root.querySelector('[data-upload-day]')?.value || state.albumDay) : state.albumDay;
+      startNativePhotos(action === 'photoshot' ? 'shot' : 'pick', days.includes(day) ? day : state.albumDay);
+    }
+    else if (action === 'syscheck') systemCheck();
+    else if (action === 'checkcopy') copyReport();
+    else if (action === 'checkshare') shareReport();
     else if (action === 'export') exportBooklet();
     else if (action === 'openpdf') { try { nativeApp()?.open(); } catch (error) { announce('אפשר לפתוח את הקובץ מתיקיית ההורדות'); } }
     else if (action === 'exportcancel') { if (exporting) exporting.abort(); closeDialog(); }
@@ -1398,15 +1862,39 @@
     if (busy) return;
     if (t.dataset.item) { const item = state.lists[t.dataset.list].find(x => x.id === t.dataset.item); if (item) { item.done = t.checked; save(); refresh(); } }
     else if (t.dataset.ingredient) { state.ingredientChecks[t.dataset.ingredient] = t.checked; save(); }
-    else if (t.dataset.pref) { state.prefs[t.dataset.pref] = t.checked; save(); refresh(); }
-    else if (t.hasAttribute('data-detour')) { state.detour = Number(t.value); save(); refresh(); }
+    else if (t.dataset.pref) { state.prefs[t.dataset.pref] = t.checked; save(); paintSuggest(); }
+    else if (t.hasAttribute('data-detour')) { state.detour = Number(t.value); save(); paintSuggest(); }
+    else if (t.hasAttribute('data-radius')) { state.radius = Number(t.value); save(); paintSuggest(); }
+    else if (t.hasAttribute('data-upload-day')) { state.albumDay = t.value; boardSel = null; save(); }
     else if (t.hasAttribute('data-album-day')) { state.albumDay = t.value; boardSel = null; save(); refresh(); repaintPickers(); }
     else if (t.hasAttribute('data-list-pick')) { const rows = root.querySelector('[data-list-rows]'); if (rows) rows.innerHTML = pickRows(t.value, null); }
     else if (t.hasAttribute('data-quiet')) { state.quiet = t.checked; save(); announce(state.quiet || reduced.matches ? 'הדפים יתחלפו בלי תנועה' : 'הדפדוף התלת־ממדי פעיל'); }
-    else if (t.id === 'dt-photo-input' || t.id === 'dt-camera-input') { importPhotos([...t.files], root.querySelector('#dt-upload-day').value); }
+    else if (t.hasAttribute('data-photo-input')) {
+      const files = [...t.files];
+      const day = t.closest('[data-photo-dialog]') ? t.dataset.day : (root.querySelector('[data-upload-day]')?.value || t.dataset.day);
+      t.value = '';   // choosing the same picture again still counts
+      if (files.length) importPhotos(files, days.includes(day) ? day : state.albumDay);
+    }
     else if (t.closest('#dt-note-form')) captureDraft();
   });
-  root.addEventListener('input', e => { if (e.target.closest('#dt-note-form')) captureDraft(); else if (e.target.hasAttribute('data-search-input')) search.q = e.target.value; });
+  root.addEventListener('input', e => {
+    const t = e.target;
+    if (t.closest('#dt-note-form')) captureDraft();
+    else if (t.hasAttribute('data-search-input')) search.q = t.value;
+    else if (t.hasAttribute('data-radius') || t.hasAttribute('data-detour')) {
+      const b = t.closest('label')?.querySelector('b');
+      if (b) b.textContent = t.hasAttribute('data-radius') ? `${t.value} ק״מ` : `${t.value} דקות`;
+    }
+  });
+  /* Navigation links: inside the Android app, open Waze or Google Maps directly when they are installed. */
+  root.addEventListener('click', e => {
+    const a = e.target.closest('a[data-nav]');
+    const app = nativeApp();
+    if (!a || !app || typeof app.openExternal !== 'function') return;
+    e.preventDefault();
+    const answer = String(app.openExternal(a.dataset.nav, a.href));
+    if (!answer.startsWith('ok')) announce('לא נמצאה בטלפון אפליקציית ניווט');
+  });
   root.addEventListener('submit', e => {
     if (!e.target.dataset.form) return;
     e.preventDefault();
@@ -1452,6 +1940,13 @@
   window.addEventListener('beforeunload', captureDraft);
   // The Android app asks this on the back button: true means "handled here" (an open dialog was closed), otherwise it leaves the app.
   window.dtBack = () => { if ($('dt-overlay').hidden) return false; closeDialog(); return true; };
+  // A hidden page gets no location updates anyway (the browser pauses them), so nothing is stopped here: stopping
+  // would also cancel the phone's first "allow location?" question, which itself hides the page for a moment.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (state.prefs.live && liveWatch == null && currentSpread && currentSpread.querySelector('.dt-map[data-map]')) startLive({quiet:true});
+    pullNativePhotos();
+  });
 
   setupGestures();
   setupBoard();

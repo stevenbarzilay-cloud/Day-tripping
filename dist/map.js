@@ -8,13 +8,20 @@
    Public API:  DaytrippingMap.create(host, options) -> instance
                 DaytrippingMap.still(key)            -> url of the last picture of that map, or ''
                 DaytrippingMap.snapshot(spec)        -> Promise<canvas>, for the PDF booklet
-   Tile source: window.DT_CONFIG.tileUrl, default https://tile.openstreetmap.org/{z}/{x}/{y}.png */
+   Tile source: OpenStreetMap's own tile server first; if it refuses this device (an error status on several
+   tiles in a row while nothing has loaded) the maps switch to CARTO's OpenStreetMap tiles for the rest of the visit.
+   window.DT_CONFIG.tileUrl replaces both with one source (used by the tests). */
 (function () {
   'use strict';
 
   const TILE = 256, MIN_Z = 3, MAX_Z = 18;
   const CFG = window.DT_CONFIG || {};
-  const TILE_URL = CFG.tileUrl || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  const SOURCES = CFG.tileUrl ? [{id: 'custom', url: CFG.tileUrl, credit: '© OpenStreetMap', href: 'https://www.openstreetmap.org/copyright'}] : [
+    {id: 'osm', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', credit: '© OpenStreetMap', href: 'https://www.openstreetmap.org/copyright'},
+    {id: 'carto', url: 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png', credit: '© OpenStreetMap · © CARTO', href: 'https://carto.com/attributions'}
+  ];
+  let sourceIndex = 0;
+  const health = SOURCES.map(() => ({ok: 0, failed: 0, streak: 0, lastStatus: 0}));
   const C = {
     ink: '#33363f', blue: '#3a4d66', blueSoft: '#8fa5b9', rose: '#86484a', roseSoft: '#c98f8a',
     paper: '#f5efe2', ivory: '#fbf6e8', sand: '#dcc9a0', land: '#ebe1ca', line: '#c6baa1'
@@ -68,38 +75,61 @@
   const MAX_TILES = 220, MAX_LOADING = 6;
   const notify = () => listeners.forEach(fn => fn());
 
-  function tileUrl(z, x, y) { return TILE_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y).replace('{s}', 'abc'[(x + y) % 3]); }
+  function tileUrl(z, x, y, source) { return (source || SOURCES[sourceIndex]).url.replace('{z}', z).replace('{x}', x).replace('{y}', y).replace('{s}', 'abc'[(x + y) % 3]); }
+
+  /* A tile picture: fetched (so a refusal is visible as a status, not a blank) and decoded off the main thread. */
+  async function fetchPicture(url) {
+    const res = await fetch(url, {mode: 'cors', credentials: 'omit', referrerPolicy: 'strict-origin-when-cross-origin'});
+    if (!res.ok) throw Object.assign(new Error('HTTP ' + res.status), {status: res.status});
+    const blob = await res.blob();
+    if (window.createImageBitmap) return createImageBitmap(blob);
+    const url2 = URL.createObjectURL(blob), img = new Image();
+    try { img.src = url2; await img.decode(); return img; } finally { URL.revokeObjectURL(url2); }
+  }
+  /* Switch to the next source when this one keeps failing while the phone is online. A refusal (an HTTP error
+     status) counts quickly; a failure without a status (blocked, unreachable, or a refusal the browser hides) needs
+     a little more; a source that has worked before gets more patience than one that never did. */
+  function judge(index, ok, status) {
+    const h = health[index];
+    h.lastStatus = status || (ok ? 200 : 0);
+    if (ok) { h.ok++; h.streak = 0; return; }
+    h.failed++; h.streak++;
+    const refused = status >= 400, fresh = h.ok === 0;
+    const enough = refused ? (fresh ? 2 : 4) : (fresh ? 3 : 8);
+    if (index === sourceIndex && h.streak >= enough && sourceIndex < SOURCES.length - 1 && navigator.onLine !== false) {
+      sourceIndex++;
+      for (const [key, entry] of tiles) if (entry.state === 'err' || entry.state === 'wait') tiles.delete(key);
+      queue.length = 0;
+    }
+  }
 
   function startLoad(key, z, x, y) {
     const entry = tiles.get(key);
     entry.state = 'load'; loading++;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.decoding = 'async';
-    const done = ok => {
+    const index = sourceIndex;
+    fetchPicture(tileUrl(z, x, y, SOURCES[index])).then(picture => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = TILE;
+        const ctx = canvas.getContext('2d', {willReadFrequently: true});
+        ctx.drawImage(picture, 0, 0, TILE, TILE);
+        if (picture.close) picture.close();
+        const pixels = ctx.getImageData(0, 0, TILE, TILE);
+        tone(pixels.data);
+        ctx.putImageData(pixels, 0, 0);
+        entry.canvas = canvas; entry.state = 'ok';
+        judge(index, true);
+      } catch { entry.state = 'err'; judge(index, false, 0); }
+    }, error => {
+      entry.state = 'err';
+      judge(index, false, error && error.status);
+    }).finally(() => {
       loading--;
-      entry.state = ok ? 'ok' : 'err';
       entry.at = Date.now();
-      if (ok) {
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = canvas.height = TILE;
-          const ctx = canvas.getContext('2d', {willReadFrequently: true});
-          ctx.drawImage(img, 0, 0, TILE, TILE);
-          const pixels = ctx.getImageData(0, 0, TILE, TILE);
-          tone(pixels.data);
-          ctx.putImageData(pixels, 0, 0);
-          entry.canvas = canvas;
-        } catch { entry.state = 'err'; }
-      }
-      img.onload = img.onerror = null;
       trim();
       pump();
       notify();
-    };
-    img.onload = () => done(true);
-    img.onerror = () => done(false);
-    img.src = tileUrl(z, x, y);
+    });
   }
   function pump() {
     while (loading < MAX_LOADING && queue.length) {
@@ -117,7 +147,7 @@
   }
   /* Returns the toned canvas for a tile, asking for it when unknown. */
   function tile(z, x, y, request) {
-    const key = z + '/' + x + '/' + y;
+    const key = SOURCES[sourceIndex].id + ':' + z + '/' + x + '/' + y;
     let entry = tiles.get(key);
     if (!entry) {
       if (!request) return null;
@@ -183,7 +213,12 @@
     grocery(ctx) { ctx.beginPath(); ctx.moveTo(-5, -1); ctx.lineTo(5, -1); ctx.lineTo(3.4, 4.6); ctx.lineTo(-3.4, 4.6); ctx.closePath(); ctx.fill(); ctx.lineWidth = 1.3; ctx.beginPath(); ctx.moveTo(-3, -1); ctx.lineTo(-1.5, -4.6); ctx.lineTo(1.5, -4.6); ctx.lineTo(3, -1); ctx.stroke(); },
     play(ctx) { ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 2.2 : 5.2; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); } ctx.closePath(); ctx.fill(); },
     search(ctx) { ctx.lineWidth = 1.7; ctx.beginPath(); ctx.arc(-1, -1, 3.4, 0, Math.PI * 2); ctx.stroke(); ctx.beginPath(); ctx.moveTo(1.4, 1.4); ctx.lineTo(4.8, 4.8); ctx.stroke(); },
-    breaks(ctx) { roundRect(ctx, -4.5, -1.5, 7, 6, 1.6); ctx.fill(); ctx.lineWidth = 1.3; ctx.beginPath(); ctx.arc(3.4, 1.4, 2, -Math.PI / 2, Math.PI / 2); ctx.stroke(); ctx.beginPath(); ctx.moveTo(-2.5, -3); ctx.lineTo(-2.5, -5); ctx.moveTo(0, -3); ctx.lineTo(0, -5); ctx.stroke(); }
+    breaks(ctx) { roundRect(ctx, -4.5, -1.5, 7, 6, 1.6); ctx.fill(); ctx.lineWidth = 1.3; ctx.beginPath(); ctx.arc(3.4, 1.4, 2, -Math.PI / 2, Math.PI / 2); ctx.stroke(); ctx.beginPath(); ctx.moveTo(-2.5, -3); ctx.lineTo(-2.5, -5); ctx.moveTo(0, -3); ctx.lineTo(0, -5); ctx.stroke(); },
+    fuel(ctx) { roundRect(ctx, -4.6, -5, 6.4, 10, 1.2); ctx.fill(); ctx.fillStyle = C.sand; ctx.fillRect(-3.4, -3.6, 4, 2.6); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(1.8, -2); ctx.lineTo(4.2, -0.4); ctx.lineTo(4.2, 3.4); ctx.stroke(); },
+    food(ctx) { ctx.lineWidth = 1.3; ctx.beginPath(); ctx.moveTo(-3, -5); ctx.lineTo(-3, 5); ctx.moveTo(-4.6, -5); ctx.lineTo(-4.6, -1.6); ctx.quadraticCurveTo(-3, 0.4, -1.4, -1.6); ctx.lineTo(-1.4, -5); ctx.stroke(); ctx.beginPath(); ctx.ellipse(3, -2, 1.8, 3.2, 0, 0, Math.PI * 2); ctx.fill(); ctx.fillRect(2.4, 0, 1.2, 5); },
+    outdoors(ctx) { ctx.beginPath(); ctx.moveTo(0, -5.4); ctx.lineTo(4.6, 2); ctx.lineTo(-4.6, 2); ctx.closePath(); ctx.fill(); ctx.fillRect(-0.8, 2, 1.6, 3.4); },
+    sights(ctx) { ctx.beginPath(); ctx.moveTo(-5, -1.6); ctx.lineTo(0, -5.2); ctx.lineTo(5, -1.6); ctx.closePath(); ctx.fill(); ctx.fillRect(-4, 3.4, 8, 1.6); [-3, -0.6, 1.8].forEach(x => ctx.fillRect(x, -1, 1.2, 4.4)); },
+    toilets(ctx) { ctx.beginPath(); ctx.arc(-2.6, -3.6, 1.4, 0, Math.PI * 2); ctx.arc(2.6, -3.6, 1.4, 0, Math.PI * 2); ctx.fill(); ctx.fillRect(-3.8, -1.6, 2.4, 6.4); ctx.beginPath(); ctx.moveTo(2.6, -1.8); ctx.lineTo(4.6, 3); ctx.lineTo(0.6, 3); ctx.closePath(); ctx.fill(); ctx.fillRect(1.8, 3, 1.6, 2); }
   };
 
   const niceScale = meters => {
@@ -441,7 +476,7 @@
     }
     addControl('התקרבות', SVG.plus, () => zoomBy(1));
     addControl('התרחקות', SVG.minus, () => zoomBy(-1));
-    addControl('התאמה לכל המסלול', SVG.fit, () => fit(true));
+    addControl('התאמה לכל המסלול', SVG.fit, () => { fit(true); if (options.onUserMove) options.onUserMove(); });
     (options.controls || []).forEach(c => { c.el = addControl(c.label, c.svg, () => c.onClick(c), c.className); });
 
     function measure() {
@@ -464,6 +499,7 @@
 
     function changed(user) {
       if (user && view) view.auto = false;
+      if (user && options.onUserMove) options.onUserMove();
       views[key] = {...view};
       schedule();
     }
@@ -501,6 +537,8 @@
       const result = paint(ctx, w, h, view, d, {});
       hits = result.hits; lastDrawn = result;
       syncPins(hits);
+      const src = SOURCES[sourceIndex];
+      if (credit.dataset.source !== src.id) { credit.dataset.source = src.id; credit.href = src.href; credit.textContent = src.credit; }
       const offline = !result.drawn && result.failed > 0;
       if (offline !== !note.hidden) {
         note.hidden = !offline;
@@ -742,6 +780,8 @@
   window.DaytrippingMap = Object.freeze({
     create, snapshot, fitView, renderStill,
     still: key => (stills[key] && stills[key].url) || '',
+    source: () => ({id: SOURCES[sourceIndex].id, credit: SOURCES[sourceIndex].credit, url: SOURCES[sourceIndex].url, health: health.map((h, i) => ({id: SOURCES[i].id, ...h}))}),
+    sources: SOURCES,
     instance: key => instances.get(key) || null,
     paint, drawCamper
   });

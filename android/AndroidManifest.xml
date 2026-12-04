@@ -9,6 +9,22 @@
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
+    <!-- Android 11+ shows an app only the apps it asks about: the camera, and the navigation apps the book opens. -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="waze" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="google.navigation" />
+        </intent>
+    </queries>
 
     <application
         android:label="@string/app_name"
@@ -29,5 +45,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The one file the camera app may write into: see ShotProvider. Not reachable by any other app. -->
+        <provider
+            android:name=".ShotProvider"
+            android:authorities="app.daytripping.book.shots"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

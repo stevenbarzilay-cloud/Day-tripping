@@ -5,15 +5,17 @@
    Services (all run by the OpenStreetMap community, free for light personal use):
      OSRM      route geometry, distance and driving time
      Nominatim place search and reverse lookup (one request per tap — never as-you-type)
-     Overpass  places near the route (pharmacies, shops, cafés, indoor activities)
-   Override the endpoints with window.DT_CONFIG.services = {osrm, nominatim, overpass}. */
+     Overpass  places near us or near the route (pharmacies, shops, fuel, cafés, playgrounds…);
+               several public servers are tried in turn, and when none answers the same
+               categories are looked up through Nominatim instead (slower: one request a second)
+   Override the endpoints with window.DT_CONFIG.services = {osrm, nominatim, overpass} (overpass may be a list). */
 (function () {
   'use strict';
 
   const CFG = (window.DT_CONFIG && window.DT_CONFIG.services) || {};
   const OSRM = (CFG.osrm || 'https://router.project-osrm.org').replace(/\/$/, '');
   const NOMINATIM = (CFG.nominatim || 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
-  const OVERPASS = CFG.overpass || 'https://overpass-api.de/api/interpreter';
+  const OVERPASS = [].concat(CFG.overpass || ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']);
   const EARTH = 6371008.8;
   const rad = d => d * Math.PI / 180;
   const isNum = v => typeof v === 'number' && Number.isFinite(v);
@@ -190,18 +192,28 @@
     return (r && r.name) || [street, place].filter(Boolean).join(', ') || String((r && r.display_name) || '').split(',')[0].trim() || '';
   }
 
-  /* ───────────── Places near the route ───────────── */
+  /* ───────────── Places near us / near the route ───────────── */
+  /* `filters` are Overpass tag filters; `nominatim` are the matching Nominatim "amenity" words for the
+     fallback; `unnamed` keeps places that usually have no name (a playground is still a playground). */
   const CATEGORIES = {
-    pharmacy: {label: 'בית מרקחת', filters: ['["amenity"="pharmacy"]']},
-    grocery: {label: 'סופר או מכולת', filters: ['["shop"~"^(supermarket|convenience)$"]']},
-    play: {label: 'פעילות מקורה', filters: ['["leisure"~"^(indoor_play|trampoline_park|bowling_alley|miniature_golf)$"]', '["tourism"="museum"]', '["amenity"="library"]']},
-    breaks: {label: 'קפה ופינוק', filters: ['["amenity"~"^(cafe|ice_cream)$"]', '["shop"="bakery"]']}
+    pharmacy: {label: 'בית מרקחת', filters: ['["amenity"="pharmacy"]'], nominatim: ['pharmacy']},
+    grocery: {label: 'סופר ומכולת', filters: ['["shop"~"^(supermarket|convenience|greengrocer)$"]'], nominatim: ['supermarket']},
+    fuel: {label: 'תחנת דלק', filters: ['["amenity"="fuel"]'], nominatim: ['fuel'], unnamed: true},
+    breaks: {label: 'קפה ומאפה', filters: ['["amenity"~"^(cafe|ice_cream)$"]', '["shop"="bakery"]'], nominatim: ['cafe', 'ice_cream']},
+    food: {label: 'אוכל', filters: ['["amenity"~"^(restaurant|fast_food)$"]'], nominatim: ['restaurant', 'fast_food']},
+    outdoors: {label: 'גן שעשועים וטבע', filters: ['["leisure"="playground"]', '["tourism"~"^(viewpoint|picnic_site)$"]'], nominatim: ['playground', 'viewpoint'], unnamed: true},
+    play: {label: 'פעילות מקורה', filters: ['["leisure"~"^(indoor_play|trampoline_park|bowling_alley|miniature_golf)$"]', '["amenity"="library"]'], nominatim: ['indoor_play']},
+    sights: {label: 'אטרקציות', filters: ['["tourism"~"^(attraction|museum|zoo|theme_park)$"]'], nominatim: ['attraction', 'museum', 'zoo']},
+    toilets: {label: 'שירותים', filters: ['["amenity"="toilets"]'], nominatim: ['toilets'], unnamed: true}
   };
   const KINDS = {
-    'amenity=pharmacy': 'בית מרקחת', 'shop=supermarket': 'סופרמרקט', 'shop=convenience': 'מכולת',
-    'leisure=indoor_play': 'משחקייה', 'leisure=trampoline_park': 'פארק טרמפולינות', 'leisure=bowling_alley': 'באולינג',
-    'leisure=miniature_golf': 'מיני גולף', 'tourism=museum': 'מוזיאון', 'amenity=library': 'ספרייה',
-    'amenity=cafe': 'בית קפה', 'amenity=ice_cream': 'גלידריה', 'shop=bakery': 'מאפייה'
+    'amenity=pharmacy': 'בית מרקחת', 'shop=supermarket': 'סופרמרקט', 'shop=convenience': 'מכולת', 'shop=greengrocer': 'ירקן',
+    'amenity=fuel': 'תחנת דלק', 'amenity=cafe': 'בית קפה', 'amenity=ice_cream': 'גלידריה', 'shop=bakery': 'מאפייה',
+    'amenity=restaurant': 'מסעדה', 'amenity=fast_food': 'אוכל מהיר', 'leisure=playground': 'גן שעשועים',
+    'tourism=viewpoint': 'נקודת תצפית', 'tourism=picnic_site': 'חניון פיקניק', 'leisure=indoor_play': 'משחקייה',
+    'leisure=trampoline_park': 'פארק טרמפולינות', 'leisure=bowling_alley': 'באולינג', 'leisure=miniature_golf': 'מיני גולף',
+    'amenity=library': 'ספרייה', 'tourism=attraction': 'אטרקציה', 'tourism=museum': 'מוזיאון', 'tourism=zoo': 'גן חיות',
+    'tourism=theme_park': 'פארק שעשועים', 'amenity=toilets': 'שירותים'
   };
   function kindOf(tags) {
     for (const key of ['amenity', 'shop', 'leisure', 'tourism']) {
@@ -210,9 +222,10 @@
     }
     return '';
   }
-  function categoryOf(tags) {
-    for (const [cat, def] of Object.entries(CATEGORIES)) {
-      if (def.filters.some(f => {
+  function categoryOf(tags, wanted) {
+    for (const cat of wanted || Object.keys(CATEGORIES)) {
+      const def = CATEGORIES[cat];
+      if (def && def.filters.some(f => {
         const m = f.match(/\["(\w+)"(=|~)"(.+)"\]/);
         if (!m) return false;
         return m[2] === '=' ? tags[m[1]] === m[3] : new RegExp(m[3]).test(tags[m[1]] || '');
@@ -221,34 +234,201 @@
     return '';
   }
 
-  /* Search around a route (or a single point). `radius` in metres. Returns suggestions sorted by closeness. */
-  async function nearby({path, point, categories, radius, signal}) {
-    const wanted = categories.filter(c => CATEGORIES[c]);
-    if (!wanted.length) return [];
+  /* A place as the book shows it. `off` is metres from us (or from the route), `along` metres along the route. */
+  function placeFrom({id, tags, lat, lon, cat, path, cum, point}) {
+    const kind = kindOf(tags);
+    const name = tags['name:he'] || tags.name || tags.brand || (CATEGORIES[cat] && CATEGORIES[cat].unnamed ? kind : '');
+    if (!name || !isNum(lat) || !isNum(lon)) return null;
+    const here = [lat, lon];
+    const near = cum ? nearestOnPath(path, here, cum) : {off: haversine([point.lat, point.lon], here), along: 0};
+    const street = tags['addr:street'] ? tags['addr:street'] + (tags['addr:housenumber'] ? ' ' + tags['addr:housenumber'] : '') : '';
+    return {
+      id, name: String(name).slice(0, 80), lat, lon, cat, kind, off: near.off, along: near.along,
+      hours: tags.opening_hours ? String(tags.opening_hours).slice(0, 120) : '',
+      phone: String(tags.phone || tags['contact:phone'] || '').split(';')[0].trim().slice(0, 30),
+      address: [street, tags['addr:city'] || ''].filter(Boolean).join(', ').slice(0, 80)
+    };
+  }
+
+  function overpassQuery({path, point, categories, radius}) {
     let around;
     if (path && path.length > 1) {
       const line = thin(path, 60);
-      around = `${radius},${line.map(p => p[0].toFixed(5) + ',' + p[1].toFixed(5)).join(',')}`;
-    } else if (point) around = `${radius},${point.lat.toFixed(5)},${point.lon.toFixed(5)}`;
-    else return [];
-    const blocks = wanted.map(c =>
-      `(${CATEGORIES[c].filters.map(f => `nwr${f}(around:${around});`).join('')});out center tags 30;`).join('\n');
-    const body = 'data=' + encodeURIComponent(`[out:json][timeout:25];\n${blocks}`);
-    const data = await getJSON(OVERPASS, {signal, method: 'POST', body, timeout: 30000, headers: {'Content-Type': 'application/x-www-form-urlencoded'}});
-    const cum = path && path.length > 1 ? cumulative(path) : null;
-    const seen = new Set(), out = [];
-    for (const el of (data && data.elements) || []) {
-      const tags = el.tags || {};
-      const name = tags['name:he'] || tags.name || tags.brand;
-      const lat = isNum(el.lat) ? el.lat : el.center && el.center.lat, lon = isNum(el.lon) ? el.lon : el.center && el.center.lon;
-      const id = el.type + '/' + el.id;
-      if (!name || !isNum(lat) || !isNum(lon) || seen.has(id)) continue;
-      seen.add(id);
-      const here = [lat, lon];
-      const near = cum ? nearestOnPath(path, here, cum) : {off: haversine([point.lat, point.lon], here), along: 0};
-      out.push({id, name: String(name).slice(0, 80), lat, lon, cat: categoryOf(tags), kind: kindOf(tags), off: near.off, along: near.along});
+      around = `${Math.round(radius)},${line.map(p => p[0].toFixed(5) + ',' + p[1].toFixed(5)).join(',')}`;
+    } else around = `${Math.round(radius)},${point.lat.toFixed(5)},${point.lon.toFixed(5)}`;
+    const blocks = categories.map(c =>
+      `(${CATEGORIES[c].filters.map(f => `nwr${f}(around:${around});`).join('')});out center tags 40;`).join('\n');
+    return `[out:json][timeout:15];\n${blocks}`;
+  }
+
+  /* Overpass: each public server in turn. A server that answers with an error page or a "runtime error" counts as down. */
+  async function overpassNearby(spec, signal, onStep) {
+    const body = 'data=' + encodeURIComponent(overpassQuery(spec));
+    let lastError = null;
+    for (const [i, endpoint] of OVERPASS.entries()) {
+      if (signal && signal.aborted) throw new DOMException('aborted', 'AbortError');
+      onStep && onStep({source: 'overpass', endpoint});
+      try {
+        // the first server gets a little longer; a family waiting at the roadside should hear back within a minute in all
+        const data = await getJSON(endpoint, {signal, method: 'POST', body, timeout: i ? 12000 : 18000, headers: {'Content-Type': 'application/x-www-form-urlencoded'}});
+        if (!data || !Array.isArray(data.elements)) throw new Error('not an Overpass answer');
+        if (!data.elements.length && data.remark) throw new Error(String(data.remark).slice(0, 120));
+        return {elements: data.elements, endpoint};
+      } catch (error) {
+        if (signal && signal.aborted) throw error;
+        lastError = error;
+      }
     }
-    return out.filter(s => s.cat && wanted.includes(s.cat)).sort((a, b) => a.off - b.off);
+    throw lastError || new Error('no Overpass server answered');
+  }
+
+  const sleep = (ms, signal) => new Promise((resolve, reject) => {
+    const t = setTimeout(resolve, ms);
+    if (signal) signal.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('aborted', 'AbortError')); }, {once: true});
+  });
+
+  /* Nominatim fallback: one bounded search per kind of place, at most one request a second (the service's rule). */
+  async function nominatimNearby({path, point, categories, radius}, signal, onStep) {
+    let box;
+    if (path && path.length > 1) {
+      const b = bounds(path.map(([lat, lon]) => ({lat, lon})));
+      const padLat = radius / 111320, padLon = radius / (111320 * Math.cos(rad((b.south + b.north) / 2)));
+      box = [b.west - padLon, b.north + padLat, b.east + padLon, b.south - padLat];
+    } else {
+      const dLat = radius / 111320, dLon = radius / (111320 * Math.cos(rad(point.lat)));
+      box = [point.lon - dLon, point.lat + dLat, point.lon + dLon, point.lat - dLat];
+    }
+    const viewbox = box.map(v => v.toFixed(5)).join(',');
+    const found = [];
+    let asked = 0, answered = 0;
+    for (const cat of categories) {
+      for (const word of CATEGORIES[cat].nominatim || []) {
+        if (asked++) await sleep(1100, signal);
+        onStep && onStep({source: 'nominatim', step: asked});
+        try {
+          const list = await getJSON(`${NOMINATIM}/search?format=jsonv2&limit=30&accept-language=he&extratags=1&bounded=1&viewbox=${viewbox}&amenity=${encodeURIComponent(word)}`, {signal, timeout: 15000});
+          answered++;
+          (list || []).forEach(r => found.push({r, cat}));
+        } catch (error) {
+          if (signal && signal.aborted) throw error;
+        }
+      }
+    }
+    if (!answered) throw new Error('Nominatim did not answer');
+    return found;
+  }
+
+  /* Places around a point (`point`, radius in metres) or along a route (`path`). Returns
+     {items, source, endpoint}: items sorted by distance, at most `perCategory` of each kind. */
+  /* The first `limit` metres of a path: suggestions are for the stretch just ahead, and a short line keeps the servers quick. */
+  function headOf(path, limit) {
+    const out = [path[0]];
+    let run = 0;
+    for (let i = 1; i < path.length; i++) {
+      run += haversine(path[i - 1], path[i]);
+      out.push(path[i]);
+      if (run >= limit) break;
+    }
+    return out;
+  }
+
+  async function nearby({path, point, categories, radius, signal, perCategory = 8, onStep, ahead = 80000}) {
+    const wanted = (categories || []).filter(c => CATEGORIES[c]);
+    if (path && path.length > 1) path = headOf(path, ahead);
+    const byPath = path && path.length > 1;
+    if (!wanted.length || (!byPath && !placed(point))) return {items: [], source: 'none'};
+    const spec = {path: byPath ? path : null, point, categories: wanted, radius};
+    const cum = byPath ? cumulative(path) : null;
+    const seen = new Set(), out = [];
+    const keep = place => {
+      if (!place || !place.cat || seen.has(place.id) || place.off > radius * 1.05) return;
+      seen.add(place.id); out.push(place);
+    };
+    let source = 'overpass', endpoint = '';
+    try {
+      const answer = await overpassNearby(spec, signal, onStep);
+      endpoint = answer.endpoint;
+      for (const el of answer.elements) {
+        const tags = el.tags || {};
+        const lat = isNum(el.lat) ? el.lat : el.center && el.center.lat, lon = isNum(el.lon) ? el.lon : el.center && el.center.lon;
+        keep(placeFrom({id: el.type + '/' + el.id, tags, lat, lon, cat: categoryOf(tags, wanted), path, cum, point}));
+      }
+    } catch (error) {
+      if (signal && signal.aborted) throw error;
+      source = 'nominatim';
+      const found = await nominatimNearby(spec, signal, onStep);
+      for (const {r, cat} of found) {
+        const tags = Object.assign({}, r.extratags || {}, {[r.category]: r.type});
+        if (r.name) tags.name = r.name;
+        keep(placeFrom({id: (r.osm_type || 'x')[0] + '/' + r.osm_id, tags, lat: Number(r.lat), lon: Number(r.lon), cat: categoryOf(tags, wanted) || cat, path, cum, point}));
+      }
+    }
+    // around a point: nearest first; along the route: in the order we will pass them
+    out.sort((a, b) => byPath ? a.along - b.along : a.off - b.off);
+    const items = [];
+    wanted.forEach(c => items.push(...out.filter(x => x.cat === c).slice(0, perCategory)));
+    return {items, source, endpoint};
+  }
+
+  /* ───────────── Opening hours (the common OpenStreetMap forms only) ─────────────
+     true = open now, false = closed now, null = unknown or a form this small reader does not handle.
+     Handles "24/7", day lists and ranges, several time ranges, ranges past midnight, "off". Public-holiday
+     rules (PH/SH) are skipped, so a holiday may read wrong; the page says the hours come from the map. */
+  const DAY_NAMES = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+  function daySet(text) {
+    if (!text) return [0, 1, 2, 3, 4, 5, 6];
+    const days = [];
+    for (const part of text.split(',')) {
+      const [a, b] = part.split('-').map(d => DAY_NAMES.indexOf(d.trim()));
+      if (a < 0 || (b !== undefined && b < 0)) return null;
+      if (b === undefined) days.push(a);
+      else for (let d = a; ; d = (d + 1) % 7) { days.push(d); if (d === b) break; }
+    }
+    return days;
+  }
+  function openNow(spec, when) {
+    if (!spec || typeof spec !== 'string') return null;
+    const text = spec.trim();
+    if (text === '24/7') return true;
+    const now = when || new Date(), today = now.getDay(), yesterday = (today + 6) % 7, mins = now.getHours() * 60 + now.getMinutes();
+    let todayState, spill = false, used = 0;
+    for (const raw of text.split(';')) {
+      const rule = raw.trim();
+      if (!rule) continue;
+      if (/^(PH|SH)\b/.test(rule)) continue;
+      used++;
+      const m = rule.match(/^((?:Mo|Tu|We|Th|Fr|Sa|Su)(?:\s*[-,]\s*(?:Mo|Tu|We|Th|Fr|Sa|Su))*)?\s*(.*)$/);
+      if (!m) return null;
+      const days = daySet(m[1] ? m[1].replace(/\s+/g, '') : '');
+      const rest = m[2].trim();
+      if (!days) return null;
+      if (/^(off|closed)$/i.test(rest)) { if (days.includes(today)) todayState = false; continue; }
+      const ranges = rest.split(',').map(r => r.trim().match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\+?$/));
+      if (!rest || ranges.some(r => !r)) return null;
+      let openToday = false;
+      for (const r of ranges) {
+        const from = Number(r[1]) * 60 + Number(r[2]), to = Number(r[3]) * 60 + Number(r[4]);
+        if (from > 24 * 60 || to > 48 * 60) return null;
+        if (days.includes(today) && (to > from ? mins >= from && mins < to : mins >= from)) openToday = true;
+        if (days.includes(yesterday) && to <= from && mins < to) spill = true;
+        if (days.includes(yesterday) && to > 24 * 60 && mins < to - 24 * 60) spill = true;
+      }
+      if (days.includes(today)) todayState = openToday;
+    }
+    if (!used) return null;
+    if (todayState === true || spill) return true;
+    return false;                                            // listed days only: a day that is not listed is closed
+  }
+
+  /* Links that hand a place to a navigation app. On Android the app opens the scheme links directly. */
+  function navLinks(lat, lon) {
+    const ll = lat.toFixed(6) + ',' + lon.toFixed(6);
+    return {
+      waze: `https://waze.com/ul?ll=${ll}&navigate=yes`,
+      wazeApp: `waze://?ll=${ll}&navigate=yes`,
+      google: `https://www.google.com/maps/dir/?api=1&destination=${ll}&travelmode=driving`,
+      googleApp: `google.navigation:q=${ll}`
+    };
   }
 
   /* ───────────── Formatting for the page ───────────── */
@@ -266,6 +446,7 @@
 
   window.DaytrippingGeo = Object.freeze({
     placed, haversine, dist, cumulative, nearestOnPath, simplify, thin, cheapestInsert, bounds,
-    route, straightRoute, locateWaypoints, search, reverse, nearby, CATEGORIES, km, minutes
+    route, straightRoute, locateWaypoints, search, reverse, nearby, openNow, navLinks, CATEGORIES, KINDS, km, minutes,
+    OVERPASS, endpoints: {osrm: OSRM, nominatim: NOMINATIM, overpass: OVERPASS}
   });
 }());

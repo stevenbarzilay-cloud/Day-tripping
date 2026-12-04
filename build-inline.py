@@ -47,6 +47,14 @@ import re
 html = re.sub(r'  <link rel="(manifest|icon|apple-touch-icon)"[^>]*>\n', '', html)
 html = re.sub(r'<script>\n  /\* Works offline.*?</script>\n', '', html, flags=re.S)
 html = html.replace('<script src="app.js"></script>', '<script>\n' + app + '\n</script>')
+# a preview page cannot reach the map servers, the location or the camera: say so once, and where they do work
+note = ('<div class="dt-preview-note" role="note">תצוגה מקדימה בלבד: כאן המפה, המיקום, המצלמה וההצעות בסביבה חסומים. '
+        'באפליקציה לאנדרואיד ובאתר הם עובדים.<button type="button" aria-label="סגירת ההערה">✕</button></div>\n'
+        '<style>.dt-preview-note{position:fixed;inset-inline:12px;bottom:12px;z-index:60;max-width:520px;margin:0 auto;background:#33363fe8;color:#fbf6e8;'
+        'font:14px/1.45 system-ui,sans-serif;padding-block:9px;padding-inline:14px 44px;border-radius:10px;box-shadow:0 4px 14px #0003}'
+        '.dt-preview-note button{position:absolute;inset-inline-end:4px;top:3px;background:transparent;color:inherit;border:0;font-size:18px;min-width:40px;min-height:40px;cursor:pointer}</style>\n'
+        '<script>document.querySelector(".dt-preview-note button").addEventListener("click",function(e){e.currentTarget.parentNode.remove()})</script>\n')
+html = html.replace('</body>', note + '</body>', 1)
 
 out = root / 'build' / 'daytripping-single-file.html'
 out.parent.mkdir(exist_ok=True)

@@ -507,3 +507,45 @@ a{color:inherit}
 .dt-bar{height:10px;border-radius:5px;background:var(--dt-line);overflow:hidden;margin:6px 0 16px}
 .dt-bar span{display:block;height:100%;width:0;background:var(--dt-rose-deep);transition:width .25s}
 .dt-dialog a.dt-button{text-decoration:none}
+
+/* ── 2.0: our live location, places near us, photos in, system check ── */
+.dt-live{margin:4px 0 10px;padding:10px 12px;border-radius:8px;background:var(--dt-blue-pale);font-size:15px;line-height:1.55}
+.dt-live p{margin:0 0 4px}
+.dt-live .dt-controls{margin-top:6px}
+.dt-live .dt-us-icon{width:28px;height:21px;vertical-align:-4px}
+.dt-live.wait{background:var(--dt-sand-soft)}
+.dt-live.err{background:var(--dt-rose-soft)}
+.dt-live:not(.on):not(.wait):not(.err){background:transparent;padding:0}
+.dt-arrive{font-weight:700;color:var(--dt-blue-deep)}
+.dt-chips-grid{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 12px}
+.dt-preference.dt-chip{border:1.5px solid var(--dt-line-strong);border-radius:999px;padding:6px 14px;min-height:44px;font-size:15px;gap:8px}
+.dt-preference.dt-chip input{width:18px;height:18px}
+.dt-preference.dt-chip:has(input:checked){background:var(--dt-blue-pale);border-color:var(--dt-blue)}
+.dt-preference.dt-chip:focus-within{outline:3px solid var(--dt-focus);outline-offset:2px}
+.dt-near-actions{margin:12px 0 6px}
+.dt-near-from{margin:8px 0 4px!important}
+.dt-busy::before{content:'';display:inline-block;width:12px;height:12px;border:2px solid var(--dt-blue);border-top-color:transparent;border-radius:50%;margin-inline-end:8px;vertical-align:-1px;animation:dt-spin 1s linear infinite}
+@keyframes dt-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.dt-busy::before{animation:none}}
+.dt-open{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;margin-inline-start:6px;vertical-align:2px}
+.dt-open.yes{background:#dfe8d9;color:#36532f}
+.dt-open.no{background:var(--dt-rose-soft);color:var(--dt-rose-deep)}
+.dt-suggest-text strong{display:inline!important}
+.dt-suggest-more{margin-top:2px;color:var(--dt-ink-soft);overflow-wrap:anywhere}
+.dt-suggest .dt-result-tools{flex-wrap:wrap}
+.dt-result-tools .dt-navlink{display:inline-flex;align-items:center;padding:8px 11px;min-height:42px;border-radius:7px;border:1.5px solid #a7a89f;color:var(--dt-blue-deep);font-size:14px;font-weight:700;text-decoration:none;background:var(--dt-ivory)}
+.dt-result-tools .dt-navlink:focus-visible{outline:3px solid var(--dt-focus);outline-offset:2px}
+.dt-photo-ways{display:grid;gap:10px;margin:14px 0 10px}
+.dt-photo-ways .dt-upload{margin:0;width:100%;font:inherit;color:inherit}
+.dt-photo-ways .dt-camera,.dt-photo-ways .dt-camera-app{min-height:96px}
+.dt-camera-app{border-style:solid;background:#f3efe4}
+.dt-photo-ways button.dt-upload:focus-visible{outline:3px solid var(--dt-focus);outline-offset:3px}
+.dt-photo-status{font-weight:700;color:var(--dt-blue-deep)}
+.dt-photo-status:empty{display:none}
+.dt-check-list{list-style:none;padding:0;margin:10px 0;display:grid;gap:8px;max-height:50vh;overflow:auto}
+.dt-check{display:flex;gap:10px;align-items:flex-start;font-size:15px;line-height:1.5}
+.dt-check-mark{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:14px;background:#e4e0d4}
+.dt-check.ok .dt-check-mark{background:#dfe8d9;color:#36532f}
+.dt-check.warn .dt-check-mark{background:#f1e4c7;color:#7a5a1c}
+.dt-check.bad .dt-check-mark{background:var(--dt-rose-soft);color:var(--dt-rose-deep)}
+.dt-small .dt-link{font-size:inherit;padding:0;min-height:0}

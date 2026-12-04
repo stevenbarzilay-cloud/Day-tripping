@@ -4,13 +4,17 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
-import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
+import android.os.ext.SdkExtensions;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.GeolocationPermissions;
@@ -25,30 +29,45 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
 
-import java.io.IOException;
-import java.io.InputStream;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 
 /** The Daytripping book in a full-screen WebView. All the book's behaviour lives in the web app (assets/www). */
 public class MainActivity extends Activity {
     private static final int REQUEST_FILES = 11;
     private static final int REQUEST_LOCATION = 12;
-    private static final int REQUEST_CAMERA = 13;
+    private static final int REQUEST_PICK = 14;
+    private static final int REQUEST_SHOT = 15;
     private static final int PAPER = 0xFFECE3D0;
+    private static final int MAX_PICK = 30;
+
+    /** The activity on screen, so work that finishes in the background reaches the page that is showing now. */
+    private static volatile MainActivity current;
 
     private FrameLayout frame;
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private GeolocationPermissions.Callback geoCallback;
     private String geoOrigin;
-    private Uri cameraUri;   // the picture being taken (kept hidden by MediaStore until the camera finishes)
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        current = this;
         frame = new FrameLayout(this);
         frame.setBackgroundColor(PAPER);
         setContentView(frame);
         startBook();
+        final Context app = getApplicationContext();
+        final String shot = memory().getString("shot_name", null);
+        PhotoIntake.WORKER.execute(new Runnable() {
+            @Override public void run() { PhotoIntake.tidy(app, shot); }
+        });
+    }
+
+    private SharedPreferences memory() {
+        return getSharedPreferences("activity", Context.MODE_PRIVATE);
     }
 
     private void startBook() {
@@ -66,7 +85,7 @@ public class MainActivity extends Activity {
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        settings.setUserAgentString(settings.getUserAgentString() + " DaytrippingApp/1");
+        settings.setUserAgentString(settings.getUserAgentString() + " DaytrippingApp/2");
 
         web.addJavascriptInterface(new AppBridge(this), "DaytrippingApp");
         web.setWebViewClient(new BookClient());
@@ -77,7 +96,7 @@ public class MainActivity extends Activity {
     private final class BookClient extends WebViewClient {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-            return AssetServer.serve(getAssets(), request.getUrl());
+            return AssetServer.serve(MainActivity.this, request.getUrl());
         }
 
         @Override
@@ -122,71 +141,23 @@ public class MainActivity extends Activity {
             }
         }
 
+        /** A plain file field, if the page ever shows one: the phone's picker, every chosen file returned. */
         @Override
         public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             if (fileCallback != null) fileCallback.onReceiveValue(null);
             fileCallback = callback;
-            // <input capture> means "take a picture now": open the camera app; if that is impossible fall back to the picker
-            if (params.isCaptureEnabled() && startCamera()) return true;
             try {
                 startActivityForResult(params.createIntent(), REQUEST_FILES);
-                return true;
             } catch (ActivityNotFoundException none) {
                 fileCallback = null;
                 Toast.makeText(MainActivity.this, R.string.no_file_picker, Toast.LENGTH_LONG).show();
                 callback.onReceiveValue(null);
-                return true;
             }
-        }
-    }
-
-    /** Opens the camera app; the photo is written to Pictures/Daytripping (no permission needed on Android 10+). */
-    private boolean startCamera() {
-        try {
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.MediaColumns.DISPLAY_NAME, "daytripping-" + System.currentTimeMillis() + ".jpg");
-            values.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
-            values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Daytripping");
-            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
-            Uri uri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-            if (uri == null) return false;
-            cameraUri = uri;
-            Intent shot = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-            shot.putExtra(MediaStore.EXTRA_OUTPUT, uri);
-            shot.setClipData(ClipData.newRawUri("", uri));
-            shot.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivityForResult(shot, REQUEST_CAMERA);
             return true;
-        } catch (Exception noCamera) {
-            discardCameraPicture();
-            return false;
         }
     }
 
-    private void discardCameraPicture() {
-        if (cameraUri == null) return;
-        try { getContentResolver().delete(cameraUri, null, null); } catch (Exception ignore) { /* nothing left to remove */ }
-        cameraUri = null;
-    }
-
-    /** True when the camera really wrote a picture; it is then released from MediaStore's hidden state. */
-    private boolean keepCameraPicture(Uri uri) {
-        InputStream in = null;
-        try {
-            in = getContentResolver().openInputStream(uri);
-            if (in == null || in.read() < 0) return false;
-            ContentValues done = new ContentValues();
-            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            getContentResolver().update(uri, done, null, null);
-            return true;
-        } catch (Exception unreadable) {
-            return false;
-        } finally {
-            if (in != null) { try { in.close(); } catch (IOException ignore) { /* closed anyway */ } }
-        }
-    }
-
-    private boolean hasLocationPermission() {
+    boolean hasLocationPermission() {
         return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
@@ -201,26 +172,182 @@ public class MainActivity extends Activity {
         geoOrigin = null;
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == REQUEST_CAMERA) {
-            Uri taken = cameraUri;
-            Uri[] result = null;
-            if (resultCode == Activity.RESULT_OK && taken != null && keepCameraPicture(taken)) {
-                result = new Uri[] { taken };
-                cameraUri = null;
-            } else {
-                discardCameraPicture();
+    /* ───────────── Photos: the phone's own picker and camera (asked for by the page through AppBridge) ───────────── */
+
+    /** True when this phone offers the modern photo picker (Android 13, or 11–12 with the picker update). */
+    private static boolean hasPhotoPicker() {
+        if (Build.VERSION.SDK_INT >= 33) return true;
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                return SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2;
+            } catch (Throwable unknown) {
+                return false;
             }
-            if (fileCallback != null) { fileCallback.onReceiveValue(result); fileCallback = null; }
+        }
+        return false;
+    }
+
+    /** Opens the photo picker; several photos can be chosen at once. Runs on the screen's thread. */
+    void pickPhotos(String day) {
+        memory().edit().putString("pick_day", day).commit();
+        if (hasPhotoPicker()) {
+            Intent pick = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            pick.setType("image/*");
+            int limit = MAX_PICK;
+            try {
+                limit = Math.min(MAX_PICK, MediaStore.getPickImagesMaxLimit());
+            } catch (Throwable older) {
+                // keep MAX_PICK, which every picker accepts
+            }
+            pick.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit);
+            try {
+                startActivityForResult(pick, REQUEST_PICK);
+                return;
+            } catch (ActivityNotFoundException none) {
+                // fall through to the documents picker
+            }
+        }
+        Intent get = new Intent(Intent.ACTION_GET_CONTENT);
+        get.setType("image/*");
+        get.addCategory(Intent.CATEGORY_OPENABLE);
+        get.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(get, REQUEST_PICK);
+        } catch (ActivityNotFoundException none) {
+            Toast.makeText(this, R.string.no_file_picker, Toast.LENGTH_LONG).show();
+            notifyPage("{\"type\":\"nopicker\"}");
+        }
+    }
+
+    /** Opens the camera app, which writes the picture into the app's private shots folder. Runs on the screen's thread. */
+    void takePhoto(String day) {
+        String name = "shot-" + System.currentTimeMillis() + ".jpg";
+        Uri uri = ShotProvider.uriFor(name);
+        // remembered on disk: Android may close the app while the camera is open
+        memory().edit().putString("shot_name", name).putString("shot_day", day).commit();
+        Intent shot = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        shot.putExtra(MediaStore.EXTRA_OUTPUT, uri);
+        shot.setClipData(ClipData.newRawUri("", uri));
+        shot.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(shot, REQUEST_SHOT);
+        } catch (ActivityNotFoundException | SecurityException none) {
+            memory().edit().remove("shot_name").remove("shot_day").commit();
+            notifyPage("{\"type\":\"nocamera\"}");
+        }
+    }
+
+    boolean cameraAvailable() {
+        PackageManager pm = getPackageManager();
+        return pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+                && new Intent(MediaStore.ACTION_IMAGE_CAPTURE).resolveActivity(pm) != null;
+    }
+
+    private void finishShot(int resultCode) {
+        SharedPreferences m = memory();
+        String name = m.getString("shot_name", null), day = m.getString("shot_day", "");
+        m.edit().remove("shot_name").remove("shot_day").commit();
+        if (!ShotProvider.validName(name)) return;
+        File file = new File(ShotProvider.dir(this), name);
+        if (resultCode != RESULT_OK || !file.isFile() || file.length() == 0) {
+            file.delete();
+            notifyPage("{\"type\":\"cancelled\"}");
             return;
         }
+        List<PhotoIntake.Source> sources = new ArrayList<PhotoIntake.Source>();
+        List<String> names = new ArrayList<String>();
+        sources.add(PhotoIntake.fromFile(file));
+        names.add(name);
+        prepareInBackground(sources, names, day, file);
+    }
+
+    private void finishPick(int resultCode, Intent data) {
+        String day = memory().getString("pick_day", "");
+        List<Uri> uris = new ArrayList<Uri>();
+        if (resultCode == RESULT_OK && data != null) {
+            ClipData clip = data.getClipData();   // several photos arrive here, not in getData()
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri u = clip.getItemAt(i).getUri();
+                    if (u != null && !uris.contains(u)) uris.add(u);
+                }
+            }
+            if (uris.isEmpty() && data.getData() != null) uris.add(data.getData());
+        }
+        if (uris.isEmpty()) {
+            notifyPage("{\"type\":\"cancelled\"}");
+            return;
+        }
+        List<PhotoIntake.Source> sources = new ArrayList<PhotoIntake.Source>();
+        List<String> names = new ArrayList<String>();
+        for (Uri u : uris) {
+            sources.add(PhotoIntake.fromUri(getContentResolver(), u));
+            names.add(displayName(u));
+        }
+        prepareInBackground(sources, names, day, null);
+    }
+
+    private String displayName(Uri uri) {
+        Cursor c = null;
+        try {
+            c = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null);
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+        } catch (Exception unknown) {
+            // a name is a nicety
+        } finally {
+            if (c != null) c.close();
+        }
+        return "photo.jpg";
+    }
+
+    private void prepareInBackground(final List<PhotoIntake.Source> sources, final List<String> names, final String day, final File done) {
+        final Context app = getApplicationContext();
+        final int total = sources.size();
+        notifyPage("{\"type\":\"busy\",\"done\":0,\"total\":" + total + "}");
+        PhotoIntake.WORKER.execute(new Runnable() {
+            @Override public void run() {
+                int failed = 0;
+                for (int i = 0; i < total; i++) {
+                    if (PhotoIntake.prepare(app, sources.get(i), day, names.get(i)) == null) failed++;
+                    if (i + 1 < total) notifyCurrent("{\"type\":\"busy\",\"done\":" + (i + 1) + ",\"total\":" + total + "}");
+                }
+                if (done != null) done.delete();
+                notifyCurrent("{\"type\":\"ready\",\"failed\":" + failed + "}");
+            }
+        });
+    }
+
+    /** Tells the page (window.dtNativePhotos) how the photos are doing. Safe from any thread. */
+    void notifyPage(final String json) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (web != null && !isDestroyed()) web.evaluateJavascript("window.dtNativePhotos&&window.dtNativePhotos(" + json + ")", null);
+            }
+        });
+    }
+
+    private static void notifyCurrent(String json) {
+        MainActivity a = current;
+        if (a != null) a.notifyPage(json);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQUEST_SHOT) { finishShot(resultCode); return; }
+        if (requestCode == REQUEST_PICK) { finishPick(resultCode, data); return; }
         if (requestCode != REQUEST_FILES) {
             super.onActivityResult(requestCode, resultCode, data);
             return;
         }
         if (fileCallback == null) return;
-        Uri[] picked = resultCode == Activity.RESULT_OK ? WebChromeClient.FileChooserParams.parseResult(resultCode, data) : null;
+        Uri[] picked = null;
+        if (resultCode == RESULT_OK && data != null) {
+            List<Uri> uris = new ArrayList<Uri>();
+            ClipData clip = data.getClipData();
+            if (clip != null) for (int i = 0; i < clip.getItemCount(); i++) if (clip.getItemAt(i).getUri() != null) uris.add(clip.getItemAt(i).getUri());
+            if (uris.isEmpty() && data.getData() != null) uris.add(data.getData());
+            if (!uris.isEmpty()) picked = uris.toArray(new Uri[0]);
+        }
         fileCallback.onReceiveValue(picked);
         fileCallback = null;
     }
@@ -240,6 +367,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        current = this;
         web.onResume();
     }
 
@@ -251,10 +379,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (current == this) current = null;
         if (fileCallback != null) { fileCallback.onReceiveValue(null); fileCallback = null; }
-        discardCameraPicture();
         frame.removeView(web);
         web.destroy();
+        web = null;
         super.onDestroy();
     }
 }

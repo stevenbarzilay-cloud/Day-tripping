@@ -8,7 +8,7 @@
    tiles you actually viewed are kept (never downloaded in bulk), and never more than TILE_LIMIT.
    Route, search and nearby-place requests are never stored. */
 'use strict';
-const VERSION = 'dt-shell-v2';
+const VERSION = 'dt-shell-v3';
 const TILES = 'dt-tiles-v1';
 const TILE_LIMIT = 500;
 const SHELL = ['./', 'index.html', 'style.css', 'paper.js', 'geo.js', 'map.js', 'booklet.js', 'app.js', 'manifest.webmanifest',
