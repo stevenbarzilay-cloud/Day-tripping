@@ -48,7 +48,7 @@ html = re.sub(r'  <link rel="(manifest|icon|apple-touch-icon)"[^>]*>\n', '', htm
 html = re.sub(r'<script>\n  /\* Works offline.*?</script>\n', '', html, flags=re.S)
 html = html.replace('<script src="app.js"></script>', '<script>\n' + app + '\n</script>')
 # a preview page cannot reach the map servers, the location or the camera: say so once, and where they do work
-note = ('<div class="dt-preview-note" role="note">תצוגה מקדימה בלבד: כאן המפה, המיקום, המצלמה וההצעות בסביבה חסומים. '
+note = ('<div class="dt-preview-note" role="note">תצוגה מקדימה בלבד: כאן המפה, המיקום, המצלמה, ההצעות בסביבה ושמירת ה־PDF חסומים. '
         'באפליקציה לאנדרואיד ובאתר הם עובדים.<button type="button" aria-label="סגירת ההערה">✕</button></div>\n'
         '<style>.dt-preview-note{position:fixed;inset-inline:12px;bottom:12px;z-index:60;max-width:520px;margin:0 auto;background:#33363fe8;color:#fbf6e8;'
         'font:14px/1.45 system-ui,sans-serif;padding-block:9px;padding-inline:14px 44px;border-radius:10px;box-shadow:0 4px 14px #0003}'
