@@ -19,57 +19,69 @@
     return element;
   }
 
-  /* Copy live control values: cloneNode alone only preserves initial attributes. */
-  function snapshot(source, width, height) {
-    const result = source.cloneNode(true);
-    const idMap = new Map();
+  /* One "master" copy of a page (or half of a spread). Per-element fix-ups run once here;
+     every strip then gets a plain native cloneNode(true), which is far cheaper than redoing
+     the work for each of the 30+ strips. Live control values, scroll offsets and canvases
+     (rendered once to a picture) are preserved. */
+  function makeMaster(source, width, height, part) {
+    const picked = part === 'whole' || !source.children || source.children.length < 2 ? source
+      : part === 'left' ? source.children[source.children.length - 1] : source.children[0];
+    const result = picked.cloneNode(true);
     const prefix = 'dt-paper-copy-' + (++snapshotSerial) + '-';
-    const originalFields = [source, ...source.querySelectorAll('*')];
-    const clonedFields = [result, ...result.querySelectorAll('*')];
-    clonedFields.forEach(element => {
-      if (element.id) idMap.set(element.id, prefix + element.id);
-    });
-    for (let i = 0; i < clonedFields.length; i += 1) {
-      const original = originalFields[i];
-      const copy = clonedFields[i];
-      if (copy.id) copy.id = idMap.get(copy.id);
-      copy.removeAttribute('autofocus');
-      // Retain local SVG paint-server references without duplicating live IDs.
-      for (const attribute of [...copy.attributes]) {
-        if (attribute.name === 'id') continue;
-        let value = attribute.value;
-        value = value.replace(/url\(\s*['"]?#([^)'"\s]+)['"]?\s*\)/g,
-          (match, id) => idMap.has(id) ? 'url(#' + idMap.get(id) + ')' : match);
-        if ((attribute.name === 'href' || attribute.name === 'xlink:href') && value[0] === '#' && idMap.has(value.slice(1))) {
-          value = '#' + idMap.get(value.slice(1));
-        } else if (['for', 'aria-labelledby', 'aria-describedby', 'aria-controls'].includes(attribute.name)) {
-          value = value.split(/\s+/).map(id => idMap.get(id) || id).join(' ');
+    const originals = [picked, ...picked.querySelectorAll('*')];
+    const clones = [result, ...result.querySelectorAll('*')];
+    const idMap = new Map();
+    for (const element of clones) if (element.id) idMap.set(element.id, prefix + element.id);
+    for (let i = 0; i < clones.length; i += 1) {
+      const original = originals[i];
+      const copy = clones[i];
+      if (idMap.size) {
+        if (copy.id) copy.id = idMap.get(copy.id);
+        for (const attribute of copy.attributes) {
+          if (attribute.name === 'id') continue;
+          let value = attribute.value;
+          if (value.indexOf('url(#') !== -1) {
+            value = value.replace(/url\(\s*['"]?#([^)'"\s]+)['"]?\s*\)/g,
+              (match, id) => idMap.has(id) ? 'url(#' + idMap.get(id) + ')' : match);
+          }
+          if ((attribute.name === 'href' || attribute.name === 'xlink:href') && value[0] === '#' && idMap.has(value.slice(1))) {
+            value = '#' + idMap.get(value.slice(1));
+          } else if (attribute.name === 'for' || attribute.name === 'aria-labelledby' || attribute.name === 'aria-describedby' || attribute.name === 'aria-controls') {
+            value = value.split(/\s+/).map(id => idMap.get(id) || id).join(' ');
+          }
+          if (value !== attribute.value) copy.setAttribute(attribute.name, value);
         }
-        if (value !== attribute.value) copy.setAttribute(attribute.name, value);
       }
-      if (copy.tagName === 'INPUT') {
+      const tag = copy.tagName;
+      if (tag === 'INPUT') {
         copy.value = original.value;
         copy.checked = original.checked;
-      } else if (copy.tagName === 'TEXTAREA') {
+      } else if (tag === 'TEXTAREA') {
         copy.value = original.value;
         copy.textContent = original.value;
-      } else if (copy.tagName === 'SELECT') {
+      } else if (tag === 'SELECT') {
         copy.selectedIndex = original.selectedIndex;
-      } else if (copy.tagName === 'CANVAS') {
-        try { copy.getContext('2d').drawImage(original, 0, 0); } catch (_) { /* Nonessential texture. */ }
+      } else if (tag === 'CANVAS') {
+        // A canvas clone would copy a whole bitmap per strip. Make one picture and share it.
+        try {
+          const picture = document.createElement('img');
+          picture.src = original.toDataURL('image/png');
+          picture.className = copy.className;
+          picture.setAttribute('style', copy.getAttribute('style') || '');
+          picture.style.width = original.clientWidth + 'px';
+          picture.style.height = original.clientHeight + 'px';
+          picture.alt = '';
+          copy.replaceWith(picture);
+        } catch (_) { /* a tainted or empty canvas is a nonessential picture */ }
       }
       if (original.scrollTop || original.scrollLeft) {
         copy.dataset.paperScrollTop = original.scrollTop;
         copy.dataset.paperScrollLeft = original.scrollLeft;
       }
-      copy.style.animationPlayState = 'paused';
-      copy.style.transition = 'none';
     }
     result.hidden = false;
-    result.inert = true;
-    result.setAttribute('aria-hidden', 'true');
     result.removeAttribute('role');
-    const display = source.isConnected ? getComputedStyle(source).display : '';
+    const display = picked.isConnected ? getComputedStyle(picked).display : '';
     set(result, {
       // Absolute coordinates are essential here. A 1000px block in a 16px
       // RTL strip otherwise aligns its *right* edge before our left offset.
@@ -92,14 +104,26 @@
       userSelect: 'none',
       overflow: 'hidden',
       flexShrink: '0',
-      animation: 'none',
-      transition: 'none'
+      contain: 'layout paint style'
     });
     // Detached elements have no computed grid/flex display yet. Let their
     // product classes resolve after mounting instead of forcing block layout.
     if (display && display !== 'none') result.style.display = display;
     else if (result.style.display === 'none') result.style.removeProperty('display');
     return result;
+  }
+
+  /* A soft darkening along the binding, so a half-spread leaf looks the same as it did inside the spread. */
+  function bindingShade(side) {
+    const shade = document.createElement('div');
+    const edge = side === 'right' ? 'right' : 'left';
+    set(shade, {
+      position: 'absolute', top: '0', bottom: '0', [edge]: '0', width: '24px', pointerEvents: 'none', zIndex: '4',
+      background: side === 'right'
+        ? 'linear-gradient(90deg,transparent 0,rgba(42,32,42,.08) 55%,rgba(42,32,42,.22) 92%,rgba(255,251,228,.36) 100%)'
+        : 'linear-gradient(270deg,transparent 0,rgba(42,32,42,.08) 55%,rgba(42,32,42,.22) 92%,rgba(255,251,228,.36) 100%)'
+    });
+    return shade;
   }
 
   function restoreScroll(root) {
@@ -150,8 +174,8 @@
     const spine = spread ? width / 2 : dir === 1 ? width : 0;
     const sourceStart = spread && dir === -1 ? leafWidth : 0;
     const backStart = spread && dir === 1 ? leafWidth : 0;
-    // Keep one book-width physical sheet smooth without multiplying a whole DOM excessively.
-    const count = width < 600 ? 30 : 44;
+    // Enough strips for a smooth bend, few enough to keep the DOM (and the tap-to-turn delay) light.
+    const count = clamp(Math.round(leafWidth / 20), 14, 22);
     const segmentWidth = leafWidth / count;
     // Perspective lifts the top/bottom silhouette beyond the resting rectangle.
     // Keep horizontal clipping for narrow screens, with room above and below.
@@ -180,6 +204,11 @@
     });
     overlay.inert = true;
     overlay.setAttribute('aria-hidden', 'true');
+    // One rule instead of an inline style on every cloned element: the sheet never animates by itself.
+    const frozen = document.createElement('style');
+    // Scroll containers are the costly part of a copied page: freeze them (scroll offsets are restored by script).
+    frozen.textContent = '.dt-paper-overlay *{animation:none!important;transition:none!important}.dt-paper-overlay .dt-page-content{overflow:hidden!important}';
+    overlay.appendChild(frozen);
     const scene = node('dt-paper-scene', overlay, {
       position: 'absolute', left: '0', top: verticalOverscan + 'px',
       width: width + 'px', height: height + 'px',
@@ -191,33 +220,38 @@
       position: 'absolute', inset: '0', overflow: 'hidden',
       transform: 'translateZ(0px)', background: PAPER
     });
-    incoming.appendChild(snapshot(to, width, height));
+    incoming.appendChild(makeMaster(to, width, height, 'whole'));
 
+    // The turning leaf only ever shows one page of the old spread (front) and one of the new (back).
+    const frontMaster = makeMaster(from, spread ? leafWidth : width, height, spread ? (dir === 1 ? 'left' : 'right') : 'whole');
+    const backMaster = makeMaster(to, spread ? leafWidth : width, height, spread ? (dir === 1 ? 'right' : 'left') : 'whole');
     if (spread) {
+      frontMaster.appendChild(bindingShade(dir === 1 ? 'right' : 'left'));
+      backMaster.appendChild(bindingShade(dir === 1 ? 'left' : 'right'));
       const stationaryX = dir === 1 ? leafWidth : 0;
       const stationary = node('dt-paper-stationary', scene, {
         position: 'absolute', left: stationaryX + 'px', top: '0',
         width: leafWidth + 'px', height: height + 'px', overflow: 'hidden',
         transform: 'translateZ(.4px)'
       });
-      const rest = snapshot(from, width, height);
+      const rest = makeMaster(from, width, height, 'whole');
       rest.style.left = -stationaryX + 'px';
       stationary.appendChild(rest);
     }
 
+    // The cast shadow is a ready-made soft gradient moved by transform: no blur filter to re-render every frame.
     const castShadow = node('dt-paper-cast-shadow', scene, {
-      position: 'absolute', top: '2%', height: '96%',
-      width: leafWidth * .8 + 'px', left: spine + 'px',
-      background: 'linear-gradient(90deg,transparent 0%,rgba(38,32,40,.6) 45%,rgba(38,32,40,.25) 70%,transparent 100%)',
-      filter: 'blur(15px)', opacity: '0',
+      position: 'absolute', top: '1%', height: '98%', left: '0', width: leafWidth + 'px',
+      background: 'linear-gradient(90deg,transparent 0%,rgba(38,32,40,.28) 18%,rgba(38,32,40,.62) 46%,rgba(38,32,40,.26) 74%,transparent 100%)',
+      opacity: '0', transformOrigin: '0 50%', willChange: 'transform, opacity',
       transform: 'translateZ(1px)', pointerEvents: 'none'
     });
 
     const segments = [];
     for (let i = 0; i < count; i += 1) {
-      const sourceX = sourceStart + i * segmentWidth;
+      const sourceX = i * segmentWidth;
       const overlap = i < count - 1 ? .65 : 0;
-      const backX = backStart + leafWidth - (i + 1) * segmentWidth - overlap;
+      const backX = leafWidth - (i + 1) * segmentWidth - overlap;
       const sliceWidth = segmentWidth + overlap;
       const plane = node('dt-paper-segment', scene, {
         position: 'absolute', left: '0', top: '0',
@@ -228,26 +262,22 @@
       const commonFace = {
         position: 'absolute', inset: '0', overflow: 'hidden',
         backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden',
-        background: PAPER
+        background: PAPER, contain: 'strict'
       };
       const front = node('dt-paper-front', plane, { ...commonFace, transform: 'translateZ(.12px)' });
-      const frontContent = snapshot(from, width, height);
+      const frontContent = frontMaster.cloneNode(true);
       frontContent.style.left = -sourceX + 'px';
       front.appendChild(frontContent);
       const back = node('dt-paper-back', plane, {
         ...commonFace, transform: 'rotateY(180deg) translateZ(.12px)'
       });
-      const backContent = snapshot(to, width, height);
+      const backContent = backMaster.cloneNode(true);
       backContent.style.left = -backX + 'px';
       back.appendChild(backContent);
-      const frontTone = node('dt-paper-front-tone', front, {
-        position: 'absolute', inset: '0', background: SHADE, opacity: '0',
-        pointerEvents: 'none'
-      });
-      const backTone = node('dt-paper-back-tone', back, {
-        position: 'absolute', inset: '0', background: SHADE, opacity: '0',
-        pointerEvents: 'none'
-      });
+      // Shading layers promoted on their own, so changing opacity never repaints the page text underneath.
+      const toneStyle = { position: 'absolute', inset: '0', background: SHADE, opacity: '0', pointerEvents: 'none', willChange: 'opacity' };
+      const frontTone = node('dt-paper-front-tone', front, toneStyle);
+      const backTone = node('dt-paper-back-tone', back, toneStyle);
       segments.push({ plane, frontTone, backTone });
     }
     restoreScroll(overlay);
@@ -317,8 +347,8 @@
       const projection = xs[count];
       const shadowWidth = Math.max(leafWidth * .18, Math.abs(projection) + leafWidth * .15);
       const freeEdge = dir === 1 ? spine - projection : spine + projection;
-      castShadow.style.width = shadowWidth + 'px';
-      castShadow.style.left = (Math.min(spine, freeEdge) - leafWidth * .08) + 'px';
+      const shadowLeft = Math.min(spine, freeEdge) - leafWidth * .08;
+      castShadow.style.transform = `translate3d(${shadowLeft.toFixed(2)}px,0,1px) scaleX(${(shadowWidth / leafWidth).toFixed(4)})`;
       castShadow.style.opacity = (.56 * Math.sin(Math.PI * phase)).toFixed(3);
       // Data hook is useful for an honest visual inspection of the actual mid-turn state.
       overlay.dataset.paperProgress = progress.toFixed(3);
