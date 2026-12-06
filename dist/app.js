@@ -256,7 +256,7 @@
       .map(n => ({id:n.id, day:ok(n.day), type:str(n.type, 40) || NOTE_TYPES[0], text:str(n.text, 8000), who:str(n.who, 60)}));
     out.dishes = (Array.isArray(s.dishes) ? s.dishes : []).filter(d => d && typeof d.id === 'string').map(d => ({
       id:d.id, name:str(d.name, 120) || 'מנה', chapter:ok(d.chapter), where:str(d.where, 150), note:str(d.note, 1000),
-      img:d.img && typeof d.img === 'object' && ['photo', 'gen', 'art', 'book'].includes(d.img.kind) ? {kind:d.img.kind, ref:str(d.img.ref, 200), ...(d.img.prompt ? {prompt:str(d.img.prompt, 300)} : {})} : null,
+      img:d.img && typeof d.img === 'object' && ['photo', 'gen', 'art', 'book'].includes(d.img.kind) ? {kind:d.img.kind, ref:str(d.img.ref, 200), ...(d.img.prompt ? {prompt:str(d.img.prompt, 300)} : {}), ...(d.img.from ? {from:str(d.img.from, 200)} : {}), ...(d.img.model ? {model:str(d.img.model, 80)} : {})} : null,
       recipe:d.recipe && typeof d.recipe === 'object' ? {source:str(d.recipe.source, 120), url:str(d.recipe.url, 500), lang:str(d.recipe.lang, 8),
         ingredients:(Array.isArray(d.recipe.ingredients) ? d.recipe.ingredients : []).map(x => str(x, 200)).slice(0, 60),
         steps:(Array.isArray(d.recipe.steps) ? d.recipe.steps : []).map(x => str(x, 1200)).slice(0, 40), note:str(d.recipe.note, 600), title:str(d.recipe.title, 150)} : null
@@ -496,7 +496,7 @@
     if (d.img.kind === 'art') return {url:assets[d.img.ref] || assets.kitchen, alt:'איור של ' + d.name};
     if (d.img.kind === 'book') { const p = photos.find(x => x.id === d.img.ref); return p ? {url:p.url, alt:'תמונה של ' + d.name, w:p.w, h:p.h} : null; }
     const m = media.get(d.img.ref);
-    return m ? {url:m.url, alt:(d.img.kind === 'gen' ? 'ציור של ' : 'תמונה של ') + d.name, w:m.w, h:m.h} : null;
+    return m ? {url:m.url, alt:(d.img.kind === 'gen' ? 'איור של ' : 'תמונה של ') + d.name, w:m.w, h:m.h} : null;
   }
   const dishImg = (d, cls = '') => { const pic = dishPicture(d); return pic ? `<img class="${cls}" src="${pic.url}" alt="${esc(pic.alt)}">` : ''; };
   function foodPage(n) {
@@ -504,13 +504,13 @@
       `<h2>מה אכלנו<br>בדרך.</h2><p class="dt-lede">כל מנה שאהבנו, עם תמונה או ציור, ומתכון כדי להכין אותה שוב בבית.</p>
        <div class="dt-page-content">${state.dishes.length ? `<div class="dt-dish-grid">${state.dishes.map(d => `<button type="button" class="dt-dish-card" data-action="dish:${d.id}"><span class="dt-dish-pic">${dishImg(d) || '<span class="dt-dish-empty">אין תמונה</span>'}</span><strong>${esc(d.name)}</strong><span class="dt-small">${esc([chapterTitle(d.chapter), d.where].filter(Boolean).join(' · '))}</span></button>`).join('')}</div>`
          : `<div class="dt-empty"><span class="dt-empty-mark">~</span>עוד לא רשמנו מנה.<br>מה הכי טעים היה בדרך?</div>`}
-         <form class="dt-inline-form dt-dish-new" data-form="dish"><input type="text" name="text" required maxlength="120" placeholder="מה אכלנו? למשל: שקשוקה בשוק" aria-label="שם המנה החדשה"><button class="dt-button accent" type="submit">מנה חדשה</button></form></div>`, '', 'THE FOOD');
+         <form class="dt-inline-form dt-dish-new" data-form="dish"><input type="text" name="text" required maxlength="120" placeholder="מה אכלנו? למשל: שקשוקה או פאד תאי" aria-label="שם המנה החדשה"><button class="dt-button accent" type="submit">מנה חדשה</button></form></div>`, '', 'THE FOOD');
   }
   function recipeHTML(r) {
-    return `${r.ingredients.length ? `<ul class="dt-ingredients">${r.ingredients.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    return `<div class="dt-recipe" lang="${r.lang === 'en' ? 'en' : 'he'}" dir="${r.lang === 'en' ? 'ltr' : 'rtl'}">${r.ingredients.length ? `<ul class="dt-ingredients">${r.ingredients.map(x => /:$/.test(x) ? `<li class="dt-ing-label">${esc(x)}</li>` : `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       ${r.steps.length ? `<ol class="dt-method">${r.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
       ${r.note ? `<p class="dt-small">${esc(r.note)}</p>` : ''}
-      ${r.source ? `<p class="dt-small dt-source">מקור: ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.source)}</a>` : esc(r.source)}${r.lang && r.lang !== 'he' ? ' · באנגלית' : ''}</p>` : ''}`;
+      </div>${r.source ? `<p class="dt-small dt-source">מקור: ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.source)}</a>` : esc(r.source)}${r.lang && r.lang !== 'he' ? ' · באנגלית' : ''}</p>` : ''}`;
   }
   function dishPage(n) {
     const d = currentDish();
@@ -520,7 +520,7 @@
          <p class="dt-small">${esc([chapterTitle(d.chapter), d.where, d.note].filter(Boolean).join(' · '))} <button type="button" class="dt-link" data-action="dishedit:${d.id}">עריכה</button></p></div>
        <div class="dt-page-content">
          <div class="dt-dish-photo" data-dish-photo>${dishImg(d) || '<p class="dt-small">אין עדיין תמונה למנה.</p>'}</div>
-         <div class="dt-controls dt-dish-pics">${button(d.img ? 'החלפת התמונה' : 'תמונה של המנה', 'dishphoto:' + d.id, 'secondary')}${Food ? button('ציור של המנה', 'dishdraw:' + d.id, 'secondary') : ''}</div>
+         <div class="dt-controls dt-dish-pics">${button(d.img ? 'החלפת התמונה' : 'תמונה של המנה', 'dishphoto:' + d.id, 'secondary')}${Food ? button('איור של המנה', 'dishart:' + d.id, 'secondary') : ''}</div>
          <h3>המתכון</h3><div data-recipe>${has ? recipeHTML(r) : `<p class="dt-small">עוד אין מתכון. ${Food ? 'אפשר למצוא אחד ברשת, או לכתוב אותו בעצמכם.' : 'אפשר לכתוב אותו כאן, כמו שהכנו או כמו שסיפרו לנו.'}</p>`}</div>
          <div class="dt-controls">${Food ? button(has ? 'מתכון אחר מהרשת' : 'למצוא מתכון ברשת', 'dishfind:' + d.id, has ? 'secondary' : 'accent') : ''}${button(has ? 'עריכת המתכון' : 'לכתוב מתכון', 'dishrecipe:' + d.id, Food || has ? 'secondary' : 'accent')}</div>
        </div>
@@ -1203,6 +1203,9 @@
            <p class="dt-small" data-save-state>${saveText()}</p>
            <div class="dt-controls">${button('בדיקת מערכת', 'syscheck', 'secondary')}</div>
            <p class="dt-small">משהו לא עובד? הבדיקה מראה מה תקין בטלפון הזה (מפה, מיקום, מצלמה, אחסון) ומכינה דוח קצר לשליחה.</p>
+           ${Food ? `<h3>מפתחות (לא חובה)</h3>
+           <div class="dt-controls">${button(Food.key.has() ? 'מפתח Claude ✓' : 'מפתח Claude', 'aikey:claude', 'secondary')}${button(Food.artKey.has() ? 'מפתח OpenAI ✓' : 'מפתח OpenAI', 'aikey:openai', 'secondary')}</div>
+           <p class="dt-small">מתכונים מוויקיספר עובדים בלי מפתח. עם מפתח Claude משלכם: מתכון בעברית לכל מנה. עם מפתח OpenAI משלכם: איור של המנה בסגנון האיורים של הספר. המפתחות נשמרים רק בטלפון הזה.</p>` : ''}
            <p class="dt-small">האיורים מקוריים לעיצוב הספר.</p></div></div>`, '', 'CONTENTS');
   }
 
@@ -1472,8 +1475,10 @@
           <label class="dt-upload dt-camera"><span class="dt-upload-symbol" aria-hidden="true">◉</span><strong>צילום עכשיו</strong><span class="dt-small">המנה עוד על השולחן?</span><input type="file" accept="image/*" capture="environment" data-dish-input="${d.id}"></label></div>`;
     const mine = photos.filter(p => p.day === d.chapter), others = photos.filter(p => p.day !== d.chapter);
     const pick = p => `<button type="button" class="dt-org-photo" data-action="dishbook:${d.id}:${esc(p.id)}" aria-pressed="${d.img?.kind === 'book' && d.img.ref === p.id}" aria-label="תמונה מ${esc(chapterTitle(p.day))}"><img src="${p.url}" alt="" draggable="false"></button>`;
+    const orig = d.img?.kind === 'gen' && d.img.from && media.get(d.img.from);
     openDialog(`<div data-photo-dialog><h2>תמונה של ${esc(d.name)}</h2>
       ${ways}<p class="dt-small dt-photo-status" role="status" data-photo-status></p>
+      ${orig ? `<h3>התמונה שממנה נעשה האיור</h3><div class="dt-org-grid dt-dish-book"><button type="button" class="dt-org-photo" data-action="dishorig:${d.id}" aria-label="חזרה לתמונה המקורית"><img src="${orig.url}" alt="" draggable="false"></button></div>` : ''}
       ${photos.length ? `<h3>או מהתמונות שבספר</h3><div class="dt-picker-scroll"><div class="dt-org-grid dt-dish-book">${[...mine, ...others].slice(0, 60).map(pick).join('')}</div></div>` : ''}
       <div class="dt-controls">${d.img ? button('בלי תמונה', 'dishnoimg:' + d.id, 'secondary') : ''}${button('סגירה', 'close', 'secondary')}</div></div>`);
   }
@@ -1488,11 +1493,15 @@
       img = {...img, ref:id};
     }
     d.img = img;
-    if (old && (old.kind === 'photo' || old.kind === 'gen') && old.ref !== img?.ref && !state.dishes.some(x => x !== d && x.img?.ref === old.ref)) {
-      photoWrite('delete', old.ref).catch(() => {});
-      const m = media.get(old.ref);
-      if (m) { URL.revokeObjectURL(m.url); media.delete(old.ref); }
-    }
+    // a picture of the dish's own goes once nothing uses it (a painting keeps the photo it was made from)
+    const used = ref => ref === img?.ref || ref === img?.from || state.dishes.some(x => x !== d && (x.img?.ref === ref || x.img?.from === ref));
+    const drop = ref => {
+      photoWrite('delete', ref).catch(() => {});
+      const m = media.get(ref);
+      if (m) { URL.revokeObjectURL(m.url); media.delete(ref); }
+    };
+    if (old && (old.kind === 'photo' || old.kind === 'gen') && !used(old.ref)) drop(old.ref);
+    if (old && old.from && !used(old.from)) drop(old.from);
     save();
   }
   async function importDishPhoto(file, id) {
@@ -1779,6 +1788,290 @@
     clearTimeout(backTextTimer);
     backTextTimer = setTimeout(() => { save(); paintCoverCards(); refresh(); }, 450);
   }
+
+  /* ───────────── The food we ate, from the web: a recipe from the cookbooks of Wikibooks; with your own Claude key
+     a recipe in Hebrew, and with your own OpenAI key a painting of the dish in the book's style (food.js does the
+     talking; this is what you see) ───────────── */
+  let foodJob = null;        // the search, recipe or drawing running now: its AbortController
+  let foodHits = [];         // search results shown in the recipe dialog
+  let foodFound = null;      // the recipe opened from a result (or written by Claude): {versions, at}
+  let foodDrawing = null;    // a finished painting waiting to be kept: {blob, w, h, url, dish, from, model}
+  let aiNext = '';           // what to do once a key is saved
+  const FOOD_WORDS = {
+    offline: 'אין חיבור לרשת כרגע. אפשר לנסות שוב כשיש קליטה.',
+    busy: 'השירות עמוס כרגע. נסו שוב בעוד דקה.',
+    service: 'משהו השתבש בדרך. נסו שוב בעוד רגע.',
+    nokey: 'בשביל זה צריך מפתח.',
+    badkey: who => `${who} לא מכירים את המפתח הזה. כדאי להעתיק אותו שוב או ליצור חדש.`,
+    denied: 'למפתח הזה אין הרשאה לדגם הדרוש.',
+    verify: 'OpenAI מבקשים לאמת את החשבון לפני יצירת תמונות. עושים את זה באתר platform.openai.com, בהגדרות הארגון, ואז מנסים שוב.',
+    credit: who => `נגמר הקרדיט בחשבון ${who}. אפשר להוסיף באתר שלהם, בעמוד החיוב.`,
+    refused: 'Claude לא הכין את זה הפעם. אפשר לנסות שוב.',
+    blocked: 'האיור נעצר בבדיקת התוכן של OpenAI. אפשר לנסות לאייר לפי השם, או מתמונה אחרת.',
+    long: 'התשובה יצאה ארוכה מדי ונקטעה. נסו שוב.',
+    nomodel: 'המפתח הזה לא יכול להשתמש באף אחד מדגמי האיור של OpenAI.',
+    drawing: 'האיור לא הגיע שלם. אפשר לנסות שוב.',
+    sdk: 'החיבור ל־Claude לא נטען. בודקים את הרשת ומנסים שוב.'
+  };
+  const foodSays = (e, who = 'Anthropic') => { const w = FOOD_WORDS[e && e.code] || FOOD_WORDS.service; return typeof w === 'function' ? w(who) : w; };
+  const foodBox = () => document.querySelector('#dt-overlay [data-food]');
+  const inFood = (kind, id) => { const el = foodBox(); return !!el && el.dataset.food === kind && el.dataset.dish === id; };
+  const foodStatus = (text, busy = false) => { const s = document.querySelector('#dt-overlay [data-food-status]'); if (s) { s.textContent = text; s.classList.toggle('dt-busy', busy); } };
+  const foodPart = name => document.querySelector(`#dt-overlay [data-food-${name}]`);
+  function stopFood() { if (foodJob) { foodJob.abort(); foodJob = null; } dropDrawing(); }
+  function dropDrawing() { if (foodDrawing) { URL.revokeObjectURL(foodDrawing.url); foodDrawing = null; } }
+  function foodTask() { if (foodJob) foodJob.abort(); foodJob = new AbortController(); return foodJob; }
+  const aboutDish = d => ({name:d.name, where:d.where, note:d.note, chapter:chapterTitle(d.chapter), ingredients:d.recipe ? d.recipe.ingredients.filter(t => !/:$/.test(t)) : []});
+  const hasRecipe = d => !!(d.recipe && (d.recipe.ingredients.length || d.recipe.steps.length));
+
+  /* A recipe from the web: the two cookbooks are searched together, and what each finds is shown as it arrives. */
+  function recipeFinder(id, then = '') {
+    const d = dishById(id);
+    if (!d || !Food) return;
+    stopFood(); foodHits = []; foodFound = null;
+    openDialog(`<div data-food="find" data-dish="${d.id}"><h2>מתכון ל״${esc(d.name)}״</h2>
+      <p class="dt-small dt-food-status dt-busy" role="status" data-food-status>מחפשים בספרי המתכונים של ויקיספר…</p>
+      <div data-food-body></div>
+      <div class="dt-food-ai" data-food-ai>${aiOffer(d)}</div>
+      <p class="dt-small">לחיפוש בוויקיספר נשלח רק שם המנה. מתכון שנמצא באנגלית מסומן כך.</p>
+      <div class="dt-controls">${button('סגירה', 'close', 'secondary')}</div></div>`);
+    if (then === 'write') aiWrite(d.id);
+    else searchRecipes(d);
+  }
+  const aiOffer = d => Food.key.has()
+    ? `<div class="dt-controls">${button('Claude יכתוב מתכון בעברית', 'aiwrite:' + d.id, 'secondary')}</div>`
+    : `<p class="dt-small">לא מצאתם? עם מפתח Claude משלכם אפשר לקבל מתכון בעברית לכל מנה. <button type="button" class="dt-link" data-action="aikey:claude:aiwrite/${d.id}">על המפתח</button></p>`;
+  async function searchRecipes(d) {
+    const job = foodTask(), he = [], en = [];
+    let failed = null, left = 2;
+    const paint = () => {
+      if (job.signal.aborted || !inFood('find', d.id)) return;
+      foodHits = [...he, ...en];
+      paintHits(d);
+      if (left) foodStatus(foodHits.length ? 'ממשיכים לחפש גם באנגלית…' : 'מחפשים בספרי המתכונים של ויקיספר…', true);
+      else if (foodHits.length) foodStatus(foodHits.length === 1 ? 'מצאנו מתכון אחד. נוגעים בו כדי לראות אותו:' : `מצאנו ${foodHits.length} מתכונים. נוגעים במתכון כדי לראות אותו:`);
+      else foodStatus(failed ? foodSays(failed) : `לא מצאנו מתכון ל״${d.name}״ בספרי המתכונים. אפשר לנסות שם אחר למנה (בעריכה), או לכתוב את המתכון בעצמכם.`);
+    };
+    const run = (search, into) => search(d.name, job.signal).then(list => into.push(...list), e => { if (e.code !== 'aborted') failed = failed || e; })
+      .finally(() => { left--; paint(); });
+    await Promise.all([run(Food.searchHebrew, he), run(Food.searchEnglish, en)]);
+    if (foodJob === job) foodJob = null;
+  }
+  function paintHits(d) {
+    const body = foodPart('body');
+    if (!body) return;
+    body.innerHTML = foodHits.length ? `<div class="dt-food-hits">${foodHits.map((h, i) => `<button type="button" class="dt-food-hit" data-action="foodopen:${i}"><strong${h.site === 'en' ? ' dir="ltr"' : ''}>${esc(h.label)}</strong><span class="dt-small">${h.site === 'he' ? 'ויקיספר · בעברית' : 'Wikibooks · באנגלית'}</span></button>`).join('')}</div>` : '';
+  }
+  async function openHit(i) {
+    const el = foodBox(), hit = foodHits[i], d = el && dishById(el.dataset.dish);
+    if (!hit || !d) return;
+    const job = foodTask();
+    foodStatus('פותחים את המתכון…', true);
+    try {
+      const versions = await Food.openRecipe(hit, job.signal);
+      if (job.signal.aborted || !inFood('find', d.id)) return;
+      if (!versions.length) {
+        foodHits.splice(i, 1); paintHits(d);
+        foodStatus(`בעמוד ״${hit.label}״ אין מתכון מסודר${foodHits.length ? '. אפשר לבחור אחר' : ''}.`);
+        return;
+      }
+      foodFound = {versions, at:0};
+      paintFound(d);
+    } catch (e) { if (e.code !== 'aborted') foodStatus(foodSays(e)); }
+    finally { if (foodJob === job) foodJob = null; }
+  }
+  function paintFound(d) {
+    const body = foodPart('body'), f = foodFound;
+    if (!body || !f) return;
+    const r = f.versions[f.at], many = f.versions.length > 1;
+    foodStatus(many ? `בעמוד הזה ${f.versions.length} גרסאות של המנה. בוחרים אחת:` : r.source.includes('Claude') ? 'המתכון מוכן. אפשר לשמור אותו במנה:' : 'זה המתכון. אפשר לשמור אותו במנה:');
+    body.innerHTML = `${many ? `<div class="dt-food-tabs" role="group" aria-label="גרסאות של המתכון">${f.versions.map((v, k) => `<button type="button" data-action="foodver:${k}" aria-pressed="${k === f.at}">${esc(v.title.split(' · ').pop())}</button>`).join('')}</div>` : ''}
+      <div class="dt-food-preview" tabindex="0" aria-label="המתכון"><h3${r.lang === 'en' ? ' dir="ltr" lang="en"' : ''}>${esc(r.title)}</h3>${recipeHTML(r)}</div>
+      <div class="dt-controls">${button(hasRecipe(d) ? 'להחליף במתכון הזה' : 'לשמור את המתכון', 'foodkeep', 'accent')}${r.lang !== 'he' && Food.key.has() ? button('בעברית, עם Claude', 'aitranslate:' + d.id, 'secondary') : ''}${foodHits.length ? button('חזרה לתוצאות', 'foodback', 'secondary') : ''}</div>
+      ${hasRecipe(d) && !d.recipe.url && !d.recipe.source.includes('Claude') ? '<p class="dt-small">המתכון שכתבתם במנה יוחלף.</p>' : ''}`;
+    const ai = foodPart('ai');
+    if (ai) ai.hidden = true;
+  }
+  function backToHits() {
+    const el = foodBox(), d = el && dishById(el.dataset.dish);
+    if (!d) return;
+    foodFound = null; paintHits(d);
+    const ai = foodPart('ai');
+    if (ai) ai.hidden = false;
+    foodStatus(foodHits.length === 1 ? 'מצאנו מתכון אחד. נוגעים בו כדי לראות אותו:' : `מצאנו ${foodHits.length} מתכונים. נוגעים במתכון כדי לראות אותו:`);
+  }
+  function keepRecipe() {
+    const el = foodBox(), d = el && dishById(el.dataset.dish), r = foodFound && foodFound.versions[foodFound.at];
+    if (!d || !r) return;
+    d.recipe = {title:r.title, source:r.source, url:r.url, lang:r.lang, ingredients:r.ingredients.slice(), steps:r.steps.slice(), note:r.note};
+    save(); closeDialog(); refresh(); announce('המתכון נשמר במנה');
+  }
+
+  /* Claude writes the recipe in Hebrew, or puts the one found in English into Hebrew. */
+  async function aiWrite(id, from = null) {
+    const d = dishById(id);
+    if (!d) return;
+    if (!Food.key.has()) { aiKeyDialog('claude', 'aiwrite/' + id); return; }
+    if (!inFood('find', id)) { recipeFinder(id, 'write'); return; }
+    const job = foodTask(), body = foodPart('body'), ai = foodPart('ai');
+    if (ai) ai.hidden = true;
+    if (body) body.innerHTML = `<div class="dt-controls">${button('ביטול', 'foodstop', 'secondary')}</div>`;
+    foodStatus(from ? 'Claude מעביר את המתכון לעברית…' : 'Claude כותב מתכון בעברית…', true);
+    try {
+      const r = await Food.aiRecipe(aboutDish(d), {from, signal:job.signal});
+      if (job.signal.aborted || !inFood('find', id)) return;
+      foodFound = {versions:[r], at:0};
+      paintFound(d);
+    } catch (e) {
+      if (e.code === 'aborted') return;
+      foodStatus(foodSays(e));
+      if (body) body.innerHTML = `<div class="dt-controls">${button('לנסות שוב', from ? 'aitranslate:' + id : 'aiwrite:' + id, 'secondary')}${e.code === 'badkey' || e.code === 'denied' ? button('החלפת המפתח', 'aikey:claude:aiwrite/' + id, 'secondary') : ''}${foodHits.length ? button('חזרה לתוצאות', 'foodback', 'secondary') : ''}</div>`;
+    } finally { if (foodJob === job) foodJob = null; }
+  }
+
+  /* A painting of the dish in the style of the book's artwork, by an OpenAI image model: from the dish's photo, or from
+     its name and what we wrote. The photo it was made from is kept, so the dish can go back to it. */
+  function artSource(d) {
+    const img = d.img;
+    if (!img) return null;
+    if (img.kind === 'book') { const p = photos.find(x => x.id === img.ref); return p ? {url:p.url, ref:p.id, own:false} : null; }
+    const ref = img.kind === 'photo' ? img.ref : img.kind === 'gen' ? img.from : '';
+    const m = ref && media.get(ref);
+    return m ? {url:m.url, ref, own:true} : null;
+  }
+  function artDialog(id) {
+    const d = dishById(id);
+    if (!d || !Food) return;
+    if (!Food.artKey.has()) { aiKeyDialog('openai', 'art/' + id); return; }
+    stopFood();
+    const src = artSource(d);
+    openDialog(`<div data-food="art" data-dish="${d.id}"><h2>איור של ״${esc(d.name)}״</h2>
+      <div class="dt-draw${src ? ' dt-has-img' : ''}" data-food-stage><img alt="${src ? 'התמונה של המנה' : ''}" data-food-img ${src ? `src="${src.url}"` : 'hidden'}><span class="dt-draw-mark" aria-hidden="true">✎</span></div>
+      ${src ? `<div class="dt-choice" role="radiogroup" aria-label="מאיפה מאיירים"><label><input type="radio" name="artfrom" value="photo" checked>מהתמונה של המנה</label><label><input type="radio" name="artfrom" value="name">לפי השם ומה שכתבנו</label></div>`
+        : '<p class="dt-small" data-food-wait>האיור ייעשה לפי שם המנה ומה שכתבנו עליה. עם תמונה של המנה הוא יוצא קרוב יותר למה שאכלנו.</p>'}
+      <p class="dt-small dt-food-status" role="status" data-food-status></p>
+      <div class="dt-controls" data-food-actions>${button('ליצור איור', 'artgo:' + d.id, 'accent')}${button('סגירה', 'close', 'secondary')}</div>
+      <p class="dt-small" data-food-wait>האיור נעשה בסגנון האיורים של הספר ולוקח בערך דקה. הוא נכנס לספר רק אם בוחרים לשמור אותו.</p></div>`);
+  }
+  async function artGo(id) {
+    const d = dishById(id), box = foodBox();
+    if (!d || !box || !inFood('art', id)) return;
+    const choice = box.querySelector('input[name=artfrom]:checked'), src = !choice || choice.value === 'photo' ? artSource(d) : null;
+    const job = foodTask(), stage = foodPart('stage'), img = foodPart('img'), radios = [...box.querySelectorAll('input[name=artfrom]')];
+    const actions = html => { const a = foodPart('actions'); if (a) a.innerHTML = html; };
+    dropDrawing();
+    radios.forEach(r => { r.disabled = true; });
+    if (img) { if (src) { img.src = src.url; img.hidden = false; } else img.hidden = true; }
+    if (stage) { stage.classList.remove('dt-drawn'); stage.classList.toggle('dt-has-img', !!src); stage.classList.add('dt-working'); }
+    actions(button('ביטול', 'foodstop', 'secondary'));
+    const t0 = Date.now(), says = () => { const n = Math.round((Date.now() - t0) / 1000); return `מאיירים${src ? ' מהתמונה' : ''}…${n > 1 ? ` ${n} שניות` : ''}`; };
+    foodStatus(says(), true);
+    const tick = setInterval(() => { if (foodJob === job && inFood('art', id)) foodStatus(says(), true); }, 1000);
+    try {
+      const photo = src ? await fetch(src.url).then(r => r.blob()) : null;
+      const art = await Food.illustrate(aboutDish(d), {photo, signal:job.signal});
+      if (job.signal.aborted || !inFood('art', id)) return;
+      foodDrawing = {...art, url:URL.createObjectURL(art.blob), dish:d.id, from:src && src.own ? src.ref : ''};
+      const el = foodPart('img');
+      if (el) { el.src = foodDrawing.url; el.hidden = false; el.alt = 'איור של ' + d.name; }
+      if (stage) { stage.classList.remove('dt-working'); stage.classList.add('dt-drawn', 'dt-has-img'); }
+      box.querySelectorAll('[data-food-wait]').forEach(x => { x.hidden = true; });
+      foodStatus(src && src.own ? 'האיור מוכן. התמונה המקורית נשארת שמורה, ואפשר לחזור אליה.' : 'האיור מוכן.');
+      actions(button(d.img ? 'להחליף את התמונה באיור' : 'לשמור כתמונה של המנה', 'artkeep', 'accent') + button('איור אחר', 'artgo:' + d.id, 'secondary') + button('סגירה', 'close', 'secondary'));
+    } catch (e) {
+      if (e.code === 'aborted') return;
+      if (stage) stage.classList.remove('dt-working');
+      foodStatus(foodSays(e, 'OpenAI'));
+      actions(button('לנסות שוב', 'artgo:' + d.id, 'secondary') + (['badkey', 'denied', 'nomodel'].includes(e.code) ? button('החלפת המפתח', 'aikey:openai:art/' + d.id, 'secondary') : '') + button('סגירה', 'close', 'secondary'));
+    } finally {
+      clearInterval(tick);
+      radios.forEach(r => { r.disabled = false; });
+      if (foodJob === job) foodJob = null;
+    }
+  }
+  async function keepArt() {
+    const f = foodDrawing, d = f && dishById(f.dish);
+    if (!d) return;
+    foodDrawing = null;
+    await setDishPicture(d, {kind:'gen', prompt:d.name.slice(0, 300), model:f.model, ...(f.from ? {from:f.from} : {})}, f.blob, {w:f.w, h:f.h});
+    URL.revokeObjectURL(f.url);
+    closeDialog(); refresh(); announce('האיור נשמר כתמונה של המנה');
+  }
+
+  /* Your own keys: what each is for, what it costs, where it stays. */
+  const KEYS = {
+    claude:{who:'Anthropic', title:'מפתח Claude', label:'מפתח API של Anthropic', hint:'sk-ant-…', bad:'זה לא נראה כמו מפתח של Anthropic: מפתח מתחיל ב־sk-ant-.',
+      what:'עם מפתח Claude משלכם, Claude כותב מתכון בעברית לכל מנה, ומעביר לעברית מתכון שנמצא באנגלית.',
+      how:'יוצרים מפתח באתר console.anthropic.com, בעמוד API Keys. השימוש בתשלום, לפי המחירון של Anthropic: מתכון עולה בערך 5 סנט.',
+      sent:'יחד עם שם המנה ומה שכתבתם עליה'},
+    openai:{who:'OpenAI', title:'מפתח OpenAI', label:'מפתח API של OpenAI', hint:'sk-…', bad:'זה לא נראה כמו מפתח של OpenAI: מפתח מתחיל ב־sk- (ומפתח של Anthropic לא מתאים כאן).',
+      what:'עם מפתח OpenAI משלכם, האפליקציה מאיירת מנה בסגנון האיורים של הספר: מהתמונה שצילמתם, או לפי השם ומה שכתבתם.',
+      how:'יוצרים מפתח באתר platform.openai.com, בעמוד API keys. השימוש בתשלום, לפי המחירון של OpenAI: איור עולה בערך רבע דולר. ייתכן ש־OpenAI יבקשו לאמת את החשבון לפני יצירת תמונות.',
+      sent:'יחד עם שם המנה, מה שכתבתם עליה, אחד מאיורי הספר כדוגמה לסגנון, ותמונת המנה אם בוחרים לאייר ממנה'}
+  };
+  const keyOf = who => who === 'openai' ? Food.artKey : Food.key;
+  function aiKeyDialog(who = 'claude', next = '') {
+    if (!Food) return;
+    if (!KEYS[who]) { next = who; who = 'claude'; }
+    stopFood();
+    aiNext = next;
+    const k = KEYS[who], store = keyOf(who), has = store.has();
+    openDialog(`<div data-food="key" data-dish=""><h2>${k.title}</h2>
+      <p>${k.what}</p>
+      <form data-form="aikey" data-provider="${who}">
+        <label class="dt-field"><span>${has ? `שמור בטלפון: <bdi dir="ltr">${esc(store.hint())}</bdi>. אפשר להדביק כאן מפתח אחר` : k.label}</span><input type="password" name="key" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${k.hint}" ${has ? '' : 'required'}></label>
+        <p class="dt-small dt-food-status" role="status" data-food-status></p>
+        <div class="dt-controls">${button('ביטול', 'close', 'secondary')}<button class="dt-button accent" type="submit">${has ? 'החלפת המפתח' : 'שמירת המפתח'}</button></div>
+        ${has ? `<div class="dt-controls">${button('הסרת המפתח מהטלפון', 'aikeyclear:' + who, 'secondary')}</div>` : ''}
+      </form>
+      <p class="dt-small">${k.how}</p>
+      <p class="dt-small">המפתח נשמר רק בטלפון הזה ונשלח רק ל־${k.who}, ${k.sent}. הוא לא נכנס לספר, ל־PDF או לדוח הבדיקה.</p></div>`);
+  }
+  async function saveAiKey(form) {
+    const who = form.dataset.provider === 'openai' ? 'openai' : 'claude', k = form.elements.key.value.trim(), store = keyOf(who);
+    if (!store.looksRight(k)) { foodStatus(KEYS[who].bad); return; }
+    const submit = form.querySelector('[type=submit]');
+    if (submit) submit.disabled = true;
+    foodStatus(`בודקים את המפתח מול ${KEYS[who].who}…`, true);
+    let extra = {};
+    try {
+      if (who === 'openai') { const model = await Food.checkArtKey(k); if (model) extra = {model}; }
+      else await Food.checkKey(k);
+    } catch (e) {
+      // without a connection it cannot be checked now: it is kept, and checked again when it is used
+      if (!['offline', 'busy', 'sdk'].includes(e.code)) { foodStatus(foodSays(e, KEYS[who].who)); if (submit) submit.disabled = false; return; }
+    }
+    store.set(k, extra);
+    const next = aiNext;
+    aiNext = '';
+    closeDialog(); refresh(); announce(`${KEYS[who].title} נשמר בטלפון הזה`);
+    const [what, id] = next.split('/');
+    if (what === 'art' && dishById(id)) artDialog(id);
+    else if (what === 'aiwrite' && dishById(id)) recipeFinder(id, 'write');
+  }
+  function clearAiKey(who) {
+    keyOf(who === 'openai' ? 'openai' : 'claude').clear();
+    closeDialog(); refresh(); announce('המפתח הוסר מהטלפון');
+  }
+  /* "Cancel" in a food dialog: stops what runs and goes back to where it started. */
+  function cancelFood() {
+    if (foodJob) { foodJob.abort(); foodJob = null; }
+    const el = foodBox();
+    if (!el) return;
+    if (el.dataset.food === 'art') {
+      const stage = foodPart('stage');
+      if (stage) stage.classList.remove('dt-working');
+      el.querySelectorAll('input[name=artfrom]').forEach(r => { r.disabled = false; });
+      foodStatus('האיור בוטל.');
+      const a = foodPart('actions');
+      if (a) a.innerHTML = button('לנסות שוב', 'artgo:' + el.dataset.dish, 'secondary') + button('סגירה', 'close', 'secondary');
+      return;
+    }
+    const ai = foodPart('ai');
+    if (ai) ai.hidden = false;
+    if (foodHits.length) backToHits();
+    else { const body = foodPart('body'); if (body) body.innerHTML = ''; foodStatus('בוטל.'); }
+  }
   /* ───────────── The book: spreads, bookmarks, committing a page ───────────── */
   const spreadBase = n => single ? n : n - (n % 2);
   const step = () => single ? 1 : 2;
@@ -1954,6 +2247,7 @@
   }
   function closeDialog() {
     if (exporting) exporting.abort();
+    stopFood();
     const overlay = $('dt-overlay');
     overlay.hidden = true; overlay.replaceChildren();
     const back = dialogReturn?.isConnected ? dialogReturn : bookmarkNav.querySelector('[aria-current=page]');
@@ -2671,6 +2965,16 @@
       const {value, ms} = await timed(() => Geo.search('חיפה', {signal:AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined}));
       row('חיפוש מקומות', value.length ? 'ok' : 'warn', value.length ? `החיפוש עונה (${ms} מ״ש)` : 'החיפוש ענה בלי תוצאות');
     } catch (error) { row('חיפוש מקומות', 'bad', `החיפוש לא עונה (${error.message || 'שגיאה'})`); }
+    // recipes from the web, and the keys if saved (never a key itself; nothing is sent to Anthropic or OpenAI here)
+    if (Food) {
+      try {
+        const {ms} = await timed(() => Food.reach(AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined));
+        row('ספר המתכונים', 'ok', `ויקיספר עונה (${ms} מ״ש)`);
+      } catch (error) { row('ספר המתכונים', 'warn', `ויקיספר לא עונה כרגע (${error.code || error.message || 'שגיאה'}). אפשר לכתוב מתכון ידנית.`); }
+      row('מפתח Claude', 'info', Food.key.has() ? 'שמור בטלפון הזה (לא נכלל בדוח)' : 'לא הוגדר. לא חובה: הוא לכתיבת מתכון בעברית.');
+      const art = Food.artKey.read();
+      row('מפתח OpenAI', 'info', art ? `שמור בטלפון הזה (לא נכלל בדוח)${art.model ? ' · דגם האיור: ' + art.model : ''}` : 'לא הוגדר. לא חובה: הוא לאיור של מנה בסגנון הספר.');
+    }
     // location: permission, the phone's switch, and one real fix (its accuracy only, never the place)
     let phone = null;
     try { phone = app && app.locationStatus ? JSON.parse(app.locationStatus()) : null; } catch { phone = null; }
@@ -2835,8 +3139,22 @@
       const d = dishById(args[0]), id = args.slice(1).join(':');
       if (d && photos.some(p => p.id === id)) { await setDishPicture(d, {kind:'book', ref:id}); closeDialog(); refresh(); announce('התמונה נבחרה למנה'); }
     }
+    else if (action === 'dishorig') { const d = dishById(arg); if (d && d.img?.kind === 'gen' && d.img.from && media.has(d.img.from)) { await setDishPicture(d, {kind:'photo', ref:d.img.from}); closeDialog(); refresh(); announce('חזרנו לתמונה המקורית'); } }
     else if (action === 'dishnoimg') { const d = dishById(arg); if (d) { await setDishPicture(d, null); closeDialog(); refresh(); announce('התמונה הוסרה מהמנה'); } }
     else if (action === 'dishrecipe') recipeDialog(arg);
+    else if (action === 'dishfind') recipeFinder(arg);
+    else if (action === 'dishart') artDialog(arg);
+    else if (action === 'artgo') artGo(arg);
+    else if (action === 'foodopen') openHit(Number(arg));
+    else if (action === 'foodver') { const el = foodBox(); if (foodFound && foodFound.versions[Number(arg)] && el) { foodFound.at = Number(arg); paintFound(dishById(el.dataset.dish)); } }
+    else if (action === 'foodkeep') keepRecipe();
+    else if (action === 'foodback') backToHits();
+    else if (action === 'foodstop') cancelFood();
+    else if (action === 'aiwrite') aiWrite(arg);
+    else if (action === 'aitranslate') { const r = foodFound && foodFound.versions[foodFound.at]; if (r) aiWrite(arg, r); }
+    else if (action === 'artkeep') await keepArt();
+    else if (action === 'aikey') aiKeyDialog(args[0] || 'claude', args.slice(1).join(':'));
+    else if (action === 'aikeyclear') clearAiKey(arg);
     else if (action === 'recipedelete') { const d = dishById(arg); if (d) { d.recipe = null; save(); closeDialog(); refresh(); announce('המתכון נמחק'); } }
     // photos
     else if (action === 'zoom') { const p = photos.find(x => x.id === arg); if (p) openDialog(`<img src="${p.url}" alt="תמונה שלכם מ${esc(chapterTitle(p.day))}"><div class="dt-controls">${button('סגירה', 'close', 'secondary')}</div>`); }
@@ -2925,6 +3243,7 @@
     if (busy) return;
     const f = e.target, values = new FormData(f), form = f.dataset.form;
     if (form === 'boardtext' || form === 'boardlist') { submitBoardForm(f, values); return; }
+    if (form === 'aikey') { saveAiKey(f); return; }
     if (form === 'place') {
       const p = state.places.find(x => x.id === f.dataset.place), name = str(values.get('name'), 150).trim();
       if (p && name) {

@@ -515,22 +515,32 @@
     };
     if (r.ingredients.length) {
       sec('מצרכים');
-      const cols = r.ingredients.length > 8 ? 2 : 1, colW = (CW - (cols - 1) * 6) / cols;
-      for (let i = 0; i < r.ingredients.length; i += cols) {
-        L.room(6.4);
+      // two columns for a long list, read row by row; a label ("לרוטב:") starts a row of its own across both
+      const label = t => /:$/.test(t);
+      const cols = r.ingredients.filter(t => !label(t)).length > 8 ? 2 : 1, colW = (CW - (cols - 1) * 6) / cols;
+      const rows = [];
+      let run = [];
+      const flush = () => { for (let i = 0; i < run.length; i += cols) rows.push(run.slice(i, i + cols)); run = []; };
+      for (const t of r.ingredients) { if (label(t)) { flush(); rows.push([t]); } else run.push(t); }
+      flush();
+      rows.forEach((row, k) => {
+        const head = label(row[0]);
+        if (head && k) L.page.y += 2;
+        L.room(head ? 13 : 6.4);
         const y = L.page.y;
-        for (let c = 0; c < cols && i + c < r.ingredients.length; c++) {
-          const x = W - M - c * (colW + 6);
-          let t = r.ingredients[i + c];
+        row.forEach((item, c) => {
+          const x = W - M - c * (colW + 6), w = head ? CW : colW;
+          let t = item;
           L.draw(ctx => {
             font(ctx, 4); ctx.direction = hasHebrew(t) ? 'rtl' : 'ltr';
-            while (t.length > 3 && ctx.measureText(t).width > colW - 6) t = t.slice(0, -2) + '…';
+            while (t.length > 3 && ctx.measureText(t).width > w - 6) t = t.slice(0, -2) + '…';
+            if (head) { text(ctx, t, x - 1, y, {size: 4, weight: 700, color: C.blueDeep}); return; }
             text(ctx, '•', x - 1, y, {size: 4, color: C.roseDeep, align: 'right'});
             text(ctx, t, x - 5, y, {size: 4});
           });
-        }
+        });
         L.page.y += 6.4;
-      }
+      });
       L.page.y += 4;
     }
     if (r.steps.length) {
