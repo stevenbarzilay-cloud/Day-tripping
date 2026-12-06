@@ -308,7 +308,8 @@ public class MainActivity extends Activity {
             @Override public void run() {
                 int failed = 0;
                 for (int i = 0; i < total; i++) {
-                    if (PhotoIntake.prepare(app, sources.get(i), day, names.get(i)) == null) failed++;
+                    long writtenAt = done != null ? done.lastModified() : 0L;   // a photo just taken: when the camera wrote it
+                    if (PhotoIntake.prepare(app, sources.get(i), day, names.get(i), writtenAt) == null) failed++;
                     if (i + 1 < total) notifyCurrent("{\"type\":\"busy\",\"done\":" + (i + 1) + ",\"total\":" + total + "}");
                 }
                 if (done != null) done.delete();

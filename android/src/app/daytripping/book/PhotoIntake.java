@@ -21,16 +21,21 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Gets photos ready for the book, away from the screen's thread:
  *  - decodes them (JPEG, PNG, WebP, and HEIC from Android 9 on), reading only as many pixels as needed;
  *  - turns them upright from the camera's EXIF note (the decoder itself ignores it);
  *  - scales the long side to at most 2400 px and writes a plain JPEG, so the camera's hidden details,
- *    the location among them, stay out of the book;
+ *    the location among them, stay out of the book (only the time it was taken is read, and handed to the page);
  *  - keeps the result in the app's private "incoming" folder and lists it in SharedPreferences.
  * The page takes each listed photo (served at /__incoming/ID.jpg) and only then lets it go with ack().
  * So a photo survives Android closing the app while the camera is open, or the page reloading.
@@ -107,6 +112,43 @@ final class PhotoIntake {
         return m;
     }
 
+    private static final Pattern TAKEN = Pattern.compile("^(\\d{4})[:-](\\d{2})[:-](\\d{2})[ T](\\d{2}):(\\d{2}):(\\d{2})");
+
+    /**
+     * "2026:12:05 14:03:22" (EXIF) as "2026-12-05T14:03:22": the camera's own clock, as the family lived that day.
+     * Anything else, or a date no camera could have written, is "".
+     */
+    static String cleanTaken(String s) {
+        if (s == null) return "";
+        Matcher m = TAKEN.matcher(s.trim());
+        if (!m.lookingAt()) return "";
+        int y = Integer.parseInt(m.group(1)), mo = Integer.parseInt(m.group(2)), d = Integer.parseInt(m.group(3));
+        int h = Integer.parseInt(m.group(4)), mi = Integer.parseInt(m.group(5)), se = Integer.parseInt(m.group(6));
+        if (y < 1990 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 59) return "";
+        return String.format(Locale.ROOT, "%04d-%02d-%02dT%02d:%02d:%02d", y, mo, d, h, mi, se);
+    }
+
+    /**
+     * When the picture was taken, from its EXIF note (DateTimeOriginal, else DateTimeDigitized, else DateTime), or "".
+     * The page puts each photo in the chapter of that day. Only the time is read: the place stays out of the book.
+     */
+    static String readTaken(Source source) {
+        InputStream in = null;
+        try {
+            in = source.open();
+            ExifInterface exif = new ExifInterface(in);
+            for (String tag : new String[] { ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED, ExifInterface.TAG_DATETIME }) {
+                String taken = cleanTaken(exif.getAttribute(tag));
+                if (!taken.isEmpty()) return taken;
+            }
+            return "";
+        } catch (Exception | OutOfMemoryError none) {
+            return "";   // no note: the page keeps the photo in the chapter it was added to
+        } finally {
+            closeQuietly(in);
+        }
+    }
+
     private static int readOrientation(Source source) {
         InputStream in = null;
         try {
@@ -120,10 +162,15 @@ final class PhotoIntake {
     }
 
     /**
-     * Prepares one picture. Returns its entry ({id, day, w, h, name}), already listed as waiting for the page,
-     * or null when the file is not a picture this phone can open.
+     * Prepares one picture. Returns its entry ({id, day, w, h, name, and taken when the picture says when it was taken}),
+     * already listed as waiting for the page, or null when the file is not a picture this phone can open.
      */
     static JSONObject prepare(Context context, Source source, String day, String name) {
+        return prepare(context, source, day, name, 0L);
+    }
+
+    /** The same, for a photo just taken: when its camera wrote no time into it, the moment the file was written is used. */
+    static JSONObject prepare(Context context, Source source, String day, String name, long writtenAt) {
         Bitmap decoded = null, upright = null, flat = null;
         InputStream in = null;
         File tmp = null;
@@ -179,6 +226,9 @@ final class PhotoIntake {
             entry.put("w", toWrite.getWidth());
             entry.put("h", toWrite.getHeight());
             entry.put("name", name == null ? "photo.jpg" : name);
+            String taken = readTaken(source);
+            if (taken.isEmpty() && writtenAt > 0) taken = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.ROOT).format(new Date(writtenAt));
+            if (!taken.isEmpty()) entry.put("taken", taken);
             addPending(context, entry);
             return entry;
         } catch (Exception | OutOfMemoryError unreadable) {
