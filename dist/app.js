@@ -162,10 +162,27 @@
   });
   const NOTE_TYPES = ['רגע קטן', 'ציטוט', 'סיפור', 'משהו מצחיק', 'לזכור'];
   const MAP_STYLES = ['vintage', 'pencil', 'watercolor', 'kraft', 'night'], MARKERS = ['pins', 'stamps', 'flags', 'hearts', 'dots'];
+  /* The covers: a design for each side, the cloth of the cloth-bound designs, and the picture on the front.
+     More illustrations can join the list: a file in assets/ and a line here (fy: where its heart is, top to bottom). */
+  const FRONT_TPLS = ['art', 'frame', 'label', 'map', 'postcard'], BACK_TPLS = ['road', 'stats', 'mosaic', 'quote', 'art'];
+  const CLOTH_IDS = ['navy', 'rose', 'olive', 'ochre', 'linen'];
+  const COVER_ARTS = [{id:'journey', src:'assets/journey.webp', name:'גשם בגליל', fy:.45}, {id:'kitchen', src:'assets/kitchen.webp', name:'במטבח', fy:.5}];
+  const DEFAULT_STICKER = 'dt-v1-5';
+  function cleanCover(c) {
+    c = c && typeof c === 'object' ? c : {};
+    const pic = typeof c.pic === 'string' && /^(art:[\w-]{1,40}|photo:.{1,80}|own:.{1,80}|auto)$/.test(c.pic) ? c.pic
+      : 'art:' + (COVER_ARTS.some(a => a.id === c.art) ? c.art : 'journey');
+    return {tpl:FRONT_TPLS.includes(c.tpl) ? c.tpl : 'art', pic, cloth:CLOTH_IDS.includes(c.cloth) ? c.cloth : 'navy',
+      sticker:typeof c.sticker === 'string' && stickerById[c.sticker] ? c.sticker : DEFAULT_STICKER};
+  }
+  const cleanBack = k => {
+    k = k && typeof k === 'object' ? k : {};
+    return {tpl:BACK_TPLS.includes(k.tpl) ? k.tpl : 'road', text:String(k.text ?? '').slice(0, 300), quote:typeof k.quote === 'string' ? k.quote.slice(0, 80) : ''};
+  };
   const blankBook = info => ({
     version:6,
     book:{eyebrow:String(info.eyebrow || 'OUR TRAVEL JOURNAL'), title:String(info.title || 'הטיול שלנו'), sub:String(info.sub || ''), who:String(info.who || ''), when:String(info.when || ''),
-      cover:{tpl:'art', art:'journey'}, back:{tpl:'road', text:''}, mapStyle:'vintage', marker:'pins', mapLine:true},
+      cover:cleanCover({}), back:cleanBack({}), mapStyle:'vintage', marker:'pins', mapLine:true},
     chapters:Array.isArray(info.chapters) && info.chapters.length ? info.chapters : [{id:uid(), title:'היום הראשון', sub:'', date:''}],
     places:[], notes:[], dishes:[],
     lists:{pack:[], morning:[], grocery:[], pharmacy:[]},
@@ -217,7 +234,7 @@
     const out = blankBook({});
     const b = s.book && typeof s.book === 'object' ? s.book : {};
     out.book = {eyebrow:str(b.eyebrow, 80), title:str(b.title, 80) || 'הטיול שלנו', sub:str(b.sub, 200), who:str(b.who, 120), when:str(b.when, 80),
-      cover:{tpl:'art', art:'journey', ...(b.cover && typeof b.cover === 'object' ? b.cover : {})}, back:{tpl:'road', text:'', ...(b.back && typeof b.back === 'object' ? b.back : {})},
+      cover:cleanCover(b.cover), back:cleanBack(b.back),
       mapStyle:MAP_STYLES.includes(b.mapStyle) ? b.mapStyle : 'vintage', marker:MARKERS.includes(b.marker) ? b.marker : 'pins', mapLine:b.mapLine !== false};
     const seen = new Set();
     out.chapters = (Array.isArray(s.chapters) ? s.chapters : []).filter(c => c && typeof c.id === 'string' && c.id && !seen.has(c.id) && seen.add(c.id))
@@ -1152,23 +1169,25 @@
   }
   /* ───────────── The book itself: cover, contents, the shelf, design, printing, back cover ───────────── */
   const Food = window.DaytrippingFood || null;
-  const HE = /[֐-׿]/;
   const VOLUMES = ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN'];
   const VOLUMES_HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שביעי', 'שמיני', 'תשיעי', 'עשירי'];
   const volumeIndex = () => Math.max(0, shelf.books.indexOf(bookEntry));
   const bookCredit = () => [state.book.who, state.book.when].filter(Boolean).join(' · ');
-  /* A short Latin title breaks after its first word, as the first book always did ("Day / tripping."). */
-  const coverTitle = t => {
-    const he = HE.test(t), s = esc(t);
-    return `<div class="dt-cover-title${he ? ' dt-he' : ''}">${!he && t.length <= 28 && t.includes(' ') ? s.replace(' ', '<br>') : s}</div>`;
-  };
+  /* The covers are pictures drawn by the print engine (see the covers section): the page holds the picture, the words
+     for screen readers, and the page's own buttons below the design. */
+  const brushIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5l5 5L10 19l-5.5.5.5-5.5z"/><path d="M12.5 6.5l5 5"/></svg>';
+  const coverEdit = side => `<button type="button" class="dt-cover-edit" data-action="coverdesign:${side}"${side === 'back' ? ' aria-label="עיצוב הכריכה האחורית"' : ''}>${brushIcon}<span>עיצוב הכריכה</span></button>`;
   function coverPage(n) {
     const b = state.book;
-    return `<article class="dt-page dt-photo-cover" data-page="${n}" aria-label="כריכת הספר"><img src="${assets.journey}" alt="איור נוף גשום, בקתה ודרך בין הגבעות"><div class="dt-cover-lettering"><div>${b.eyebrow ? eyebrow(esc(b.eyebrow)) : ''}${coverTitle(b.title)}</div><div class="dt-cover-bottom">${b.sub ? `<h2>${lines(b.sub)}</h2>` : ''}${bookCredit() ? `<p class="dt-small">${esc(bookCredit())}</p>` : ''}<p class="dt-swipe-hint">${swipeIcon}החליקו על הדף כדי לדפדף</p></div></div>${folio(n, 'VOLUME ' + (VOLUMES[volumeIndex()] || volumeIndex() + 1))}</article>`;
+    return `<article class="dt-page dt-cover-sheet" data-page="${n}" data-side="front" ${coverAttrs('front')} aria-label="כריכת הספר">${coverShot('front')}
+      <div class="dt-sr-only"><h1><bdi>${esc(b.title)}</bdi></h1>${b.eyebrow ? `<p>${esc(b.eyebrow)}</p>` : ''}${b.sub ? `<p>${lines(b.sub)}</p>` : ''}${bookCredit() ? `<p>${esc(bookCredit())}</p>` : ''}</div>
+      <div class="dt-cover-tools"><p class="dt-swipe-hint">${swipeIcon}<span>החליקו כדי לדפדף</span></p>${coverEdit('front')}</div>${folio(n, 'VOLUME ' + (VOLUMES[volumeIndex()] || volumeIndex() + 1))}</article>`;
   }
   function backPage(n) {
     const t = state.book.back.text, vol = VOLUMES_HE[volumeIndex()];
-    return wrap(n, eyebrow('MORE LITTLE GETAWAYS TO COME') + `<h2 style="font-size:48px;margin-top:30px">לא סוף<br>הדרך.</h2><div style="flex:1;display:flex;align-items:center;justify-content:center"><span class="dt-sticker" role="img" aria-label="דגלון מסע מאויר" style="background-position:100% 100%;width:235px;height:235px"></span></div><p class="dt-lede">${t ? lines(t) : (vol ? 'כרך ' + vol + '.' : 'עוד כרך.') + '<br>עוד הרבה דפים למלא.'}</p><div class="dt-controls">${button('בחזרה להתחלה', 'goto:0', 'secondary')}</div>`, '', 'UNTIL NEXT TIME');
+    return `<article class="dt-page dt-cover-sheet" data-page="${n}" data-side="back" ${coverAttrs('back')} aria-label="הכריכה האחורית">${coverShot('back')}
+      <div class="dt-sr-only"><h2>לא סוף הדרך.</h2><p>${t ? lines(t) : (vol ? 'כרך ' + vol + '.' : 'עוד כרך.') + ' עוד הרבה דפים למלא.'}</p></div>
+      <div class="dt-cover-tools"><button type="button" class="dt-cover-edit" data-action="goto:0"><span>בחזרה להתחלה</span></button>${coverEdit('back')}</div>${folio(n, 'UNTIL NEXT TIME')}</article>`;
   }
   function contentsPage(n) {
     const b = state.book, chapters = state.chapters.length;
@@ -1206,12 +1225,14 @@
   /* ── designing and printing the book ── */
   const PARTS = [['places', 'מפת המקומות', 'כל המקומות ששמרנו, על מפה אחת'], ['moments', 'הרגעים', 'הציטוטים, הסיפורים והרגעים, לפי פרקים'], ['food', 'מה אכלנו', 'עמוד לכל מנה, עם התמונה והמתכון']];
   function designPage(n) {
-    const b = state.book, parts = state.print.parts;
+    const parts = state.print.parts;
     return wrap(n, eyebrow('DESIGNING THE PRINTED BOOK') +
       `<h2>הספר<br>המודפס.</h2><p class="dt-lede">הכריכה, השמות והחלקים שנכנסים לספר. מה שבוחרים כאן נכנס לקובץ ההדפסה.</p>
        <div class="dt-page-content">
-         <div class="dt-mini-cover" aria-hidden="true"><img src="${assets.journey}" alt=""><span>${b.eyebrow ? `<small>${esc(b.eyebrow)}</small>` : ''}<b class="${HE.test(b.title) ? 'dt-he' : ''}"><bdi>${esc(b.title)}</bdi></b><i>${esc(bookCredit())}</i></span></div>
-         <div class="dt-controls">${button('פרטי הספר והכריכה', 'bookinfo', 'secondary')}</div>
+         <div class="dt-cover-pair" role="group" aria-label="הכריכות של הספר המודפס">
+           <button type="button" class="dt-cover-thumb" data-action="coverdesign:front" aria-label="הכריכה: ${esc(coverName('front'))}. לשינוי העיצוב"><canvas data-cover-thumb="front" aria-hidden="true"></canvas><span>הכריכה</span></button>
+           <button type="button" class="dt-cover-thumb" data-action="coverdesign:back" aria-label="הכריכה האחורית: ${esc(coverName('back'))}. לשינוי העיצוב"><canvas data-cover-thumb="back" aria-hidden="true"></canvas><span>מאחור</span></button></div>
+         <div class="dt-controls">${button('עיצוב הכריכות', 'coverdesign:front', 'secondary')}${button('פרטי הספר', 'bookinfo', 'secondary')}</div>
          <h3>המפות</h3>
          <p class="dt-small">סגנון ${esc(styleName())}, המקומות מסומנים ב${esc(markerName())}${state.book.mapLine ? ' וקו מקווקו ביניהם' : ''}.${state.auto.openers ? ' כל פרק נפתח במפה של המקומות שלו.' : ''}</p>
          <div class="dt-controls">${button('עיצוב המפה', 'mapdesign', 'secondary')}</div>
@@ -1498,6 +1519,266 @@
         ${d.recipe ? `<div class="dt-controls">${button('מחיקת המתכון', 'recipedelete:' + d.id, 'secondary')}</div>` : ''}</form>`);
   }
   const splitLines = (v, max, each) => String(v || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, max).map(x => x.slice(0, each));
+
+  /* ───────────── The covers ─────────────
+     The print engine draws both covers. The app shows the same drawings, made at the shape of its own page, so the
+     cover on the screen is the cover that gets printed. A design is chosen for each side; the front carries a picture
+     (an illustration, one of the book's photos, a picture of the family's own, or, automatically, the photo the album
+     shows largest), and the cloth-bound designs a cloth and a sticker. */
+  const Booklet = window.DaytrippingBooklet && window.DaytrippingBooklet.cover ? window.DaytrippingBooklet : null;
+  const coverShots = {front:null, back:null};          // the drawing on the app's cover pages: {key, url}
+  const coverPainting = {front:null, back:null};
+  let coverSide = 'front', backTextTimer = 0, coverResizeTimer = 0;
+
+  const ownCovers = () => [...media].filter(([, m]) => m.kind === 'cover').sort((a, b) => (a[1].added || 0) - (b[1].added || 0));
+  /* The photo the album shows largest; a tall one suits a tall cover a little better. The first photo when none is placed yet. */
+  function heroPhoto() {
+    const byId = new Map(photos.map(p => [p.id, p]));
+    let best = null, size = 0;
+    for (const bd of Object.values(state.board)) for (const pg of bd.pages) for (const it of pg.items) {
+      const p = it.kind === 'photo' && byId.get(it.ref);
+      if (!p) continue;
+      const s = it.w * (p.h > p.w ? 1.15 : 1);
+      if (s > size) { size = s; best = p; }
+    }
+    return best || photos[0] || null;
+  }
+  function coverPicture() {
+    const pic = state.book.cover.pic;
+    let p = null;
+    if (pic.startsWith('photo:')) p = photos.find(x => x.id === pic.slice(6));
+    else if (pic.startsWith('own:')) { const m = media.get(pic.slice(4)); if (m) return {url:m.url, photo:true}; }
+    else if (pic === 'auto') p = heroPhoto();
+    if (p) return {url:p.url, photo:true};
+    const art = COVER_ARTS.find(a => 'art:' + a.id === pic) || COVER_ARTS[0];
+    return {url:art.src, fy:art.fy};
+  }
+  /* Up to twelve photos for the back, taken in turn from every chapter. */
+  function mosaicPhotos() {
+    const lists = state.chapters.map(c => photos.filter(p => p.day === c.id)), out = [];
+    for (let round = 0; out.length < 12 && lists.some(l => l.length > round); round++) lists.forEach(l => { if (l[round] && out.length < 12) out.push(l[round].url); });
+    return out;
+  }
+  const quoteFor = id => state.notes.find(x => x.id === id) || state.notes.find(x => x.type === 'ציטוט' && x.text.length <= 180) || state.notes.find(x => x.text.length <= 180) || null;
+  function coverQuote() {
+    const n = quoteFor(state.book.back.quote);
+    return n ? {text:quoteText(n), who:[n.who, chapterTitle(n.day)].filter(Boolean).join(', ')} : null;
+  }
+  /* The trip in numbers, for the back: only what there is, the days first when the chapters have dates. */
+  function tripStats() {
+    const placed = orderedPlaces().filter(Geo.placed), dates = state.chapters.map(c => c.date).filter(Boolean).sort();
+    let km = 0;
+    for (let i = 1; i < placed.length; i++) km += Geo.haversine([placed[i - 1].lat, placed[i - 1].lon], [placed[i].lat, placed[i].lon]) / 1000;
+    const days = dates.length ? Math.round((Date.parse(dates[dates.length - 1]) - Date.parse(dates[0])) / 864e5) + 1 : 0;
+    const one = (n, a, b) => [n, n === 1 ? a : b];
+    return [one(days, 'יום', 'ימים'), one(placed.length, 'מקום', 'מקומות'), [Math.round(km), 'ק״מ בקו אווירי'], one(photos.length, 'תמונה', 'תמונות'),
+      one(state.notes.length, 'רגע', 'רגעים'), one(state.dishes.length, 'מנה', 'מנות'), one(state.chapters.length, 'פרק', 'פרקים')]
+      .filter(([n]) => n > 0).slice(0, 6).map(([n, l]) => [n >= 1000 ? n.toLocaleString('he-IL') : n, l]);
+  }
+  const shortDay = iso => { try { return new Date(iso + 'T12:00:00').toLocaleDateString('he-IL', {day:'numeric', month:'long'}); } catch { return iso; } };
+  const coverSticker = id => { const s = stickerById[id] || stickerById[DEFAULT_STICKER]; return s.src ? {src:s.src, sprite:-1} : {sprite:s.index}; };
+  /* The map on a cover: every place, in the book's look, framed inside the part of the cover the name leaves open. */
+  function coverMap({width, height, top = 0, bottom = 1}) {
+    if (!MapKit) return null;
+    const b = state.book, list = orderedPlaces();
+    return Promise.all(list.filter(p => p.sticker).map(p => loadStickerArt(p.sticker))).then(() => {
+      const data = {places:list.map((p, i) => ({id:p.id, n:i + 1, name:p.name, lat:p.lat, lon:p.lon, sticker:p.sticker || ''})), style:b.mapStyle, marker:b.marker, line:b.mapLine, sticker:stickerArtOf, results:[]};
+      const view = MapKit.fitView(data, width, Math.max(80, height * (bottom - top)), 26);
+      view.cy += (height / 2 - height * (top + bottom) / 2) / (256 * Math.pow(2, view.zoom));
+      return MapKit.snapshot({data, width, height, dpr:2, waitMs:6000, view, names:true, furniture:false});
+    });
+  }
+  /* Everything the covers need, as plain data (the print engine knows nothing about the app). */
+  function coverData() {
+    const b = state.book, c = b.cover, vol = volumeIndex();
+    return {
+      book:{eyebrow:b.eyebrow, title:b.title, sub:b.sub, credit:bookCredit(), when:b.when, volume:VOLUMES[vol] || String(vol + 1), volumeHe:VOLUMES_HE[vol] || '', back:b.back.text},
+      tpl:c.tpl, cloth:c.cloth, picture:coverPicture(), sticker:coverSticker(c.sticker),
+      back:{tpl:b.back.tpl, quote:coverQuote(), stats:tripStats(), chapters:state.chapters.map(ch => ({title:ch.title, date:ch.date ? shortDay(ch.date) : ''})), photos:mosaicPhotos()},
+      map:coverMap, assets:{stickers:'assets/stickers.webp', grain:'assets/paper-grain.png'}
+    };
+  }
+  const mapSig = () => [state.places.map(p => [p.lat, p.lon, p.sticker || '']), state.book.mapStyle, state.book.marker, state.book.mapLine];
+  const coverSig = (d, side) => JSON.stringify(side === 'back' ? [d.book, d.back, d.cloth, d.sticker, d.picture] : [d.book, d.tpl, d.cloth, d.sticker, d.picture, d.tpl === 'map' ? mapSig() : 0]);
+  const clothBase = id => (Booklet?.CLOTHS.find(k => k.id === id) || {base:'#2d3a4e'}).base;
+  /* The colour under the drawing (before it is ready), and whether the page's own buttons sit on a dark or a light design. */
+  function coverLook(side) {
+    const c = state.book.cover, t = side === 'back' ? state.book.back.tpl : c.tpl, clothy = side === 'back' ? (t === 'quote' || (t === 'mosaic' && photos.length)) : (t === 'frame' || t === 'label');
+    if (clothy) return {base:clothBase(c.cloth), dark:c.cloth !== 'linen'};
+    if (side === 'back') return t === 'stats' ? {base:'#f5efe2', dark:false} : t === 'art' ? {base:'#f6efdf', dark:false} : {base:'#2d3a4e', dark:true};
+    return t === 'map' ? {base:'#e7dfc9', dark:state.book.mapStyle === 'night'} : t === 'postcard' ? {base:'#f6efdf', dark:false} : {base:'#232c3b', dark:true};
+  }
+  /* Until the drawing is ready the page shows its colour, and the illustration itself when the design is the full picture. */
+  const coverAttrs = side => {
+    const l = coverLook(side), full = side === 'front' ? state.book.cover.tpl === 'art' : state.book.back.tpl === 'art';
+    const art = full && state.book.cover.pic.startsWith('art:') ? coverPicture().url : '';
+    return `data-tone="${l.dark ? 'dark' : 'light'}" style="--dt-cover-base:${l.base}${art ? `;--dt-cover-pic:url('${art}')` : ''}"`;
+  };
+  /* A cover that shows the family's photos waits for them, so it never flashes the illustration first. */
+  const coverWaits = side => !photosReady && (side === 'back' || !state.book.cover.pic.startsWith('art:'));
+  const coverShot = side => `<img class="dt-cover-shot" data-cover-shot="${side}" alt=""${coverShots[side] ? ` src="${coverShots[side].url}"` : ''}>`;
+  const coverName = side => {
+    const list = side === 'back' ? Booklet?.BACKS : Booklet?.FRONTS, id = side === 'back' ? state.book.back.tpl : state.book.cover.tpl;
+    return (list || []).find(x => x.id === id)?.name || '';
+  };
+
+  /* The cover pages and the small covers on the design page, drawn once they are on screen (and again when they change). */
+  function mountCovers() {
+    if (!Booklet || !currentSpread) return;
+    currentSpread.querySelectorAll('[data-cover-shot]').forEach(paintCover);
+    const thumbs = [...currentSpread.querySelectorAll('[data-cover-thumb]')].filter(cv => !coverWaits(cv.dataset.coverThumb));
+    if (thumbs.length) { const data = coverData(); thumbs.forEach(cv => paintThumb(cv, cv.dataset.coverThumb, data)); }
+  }
+  async function paintCover(img) {
+    const side = img.dataset.coverShot, page = img.closest('.dt-page'), tools = page?.querySelector('.dt-cover-tools');
+    const r = page?.getBoundingClientRect();
+    if (!r || r.width < 60 || r.height < 60) return;
+    if (coverWaits(side)) return;
+    const width = Math.round(r.width), height = Math.round(r.height), safe = tools ? Math.max(0, Math.round(r.bottom - tools.getBoundingClientRect().top + 4)) : 0;
+    const dpr = Math.min(2.5, window.devicePixelRatio || 1), data = coverData(), key = JSON.stringify([side, width, height, safe, dpr, coverSig(data, side)]);
+    if (coverShots[side]?.key === key) { if (img.getAttribute('src') !== coverShots[side].url) img.src = coverShots[side].url; return; }
+    if (coverPainting[side] === key) return;
+    coverPainting[side] = key;
+    try {
+      const canvas = await Booklet.cover(side, data, {width, height, dpr, safe});
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .9));
+      canvas.width = canvas.height = 1;
+      if (!blob || coverPainting[side] !== key) return;
+      const old = coverShots[side], url = URL.createObjectURL(blob), probe = new Image();
+      probe.src = url;
+      try { await probe.decode(); } catch { /* shown as it loads */ }
+      if (coverPainting[side] !== key) { URL.revokeObjectURL(url); return; }
+      coverShots[side] = {key, url};
+      if (old) setTimeout(() => URL.revokeObjectURL(old.url), 10000);   // a page being turned may still show it
+      root.querySelectorAll(`[data-cover-shot="${side}"]`).forEach(el => { el.src = coverShots[side].url; });
+    } catch { /* the page keeps its plain colour */ } finally { if (coverPainting[side] === key) coverPainting[side] = null; }
+  }
+  /* Small covers (the design page, the cards in the dialog): each drawing is kept, so a page drawn again shows it at once. */
+  const coverThumbs = new Map();
+  function paintThumb(cv, side, data) {
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1), key = JSON.stringify([side, w, h, dpr, coverSig(data, side)]);
+    if (cv.dataset.key === key) return;
+    cv.dataset.key = key;
+    if (!coverThumbs.has(key)) {
+      coverThumbs.set(key, Booklet.cover(side, data, {width:w, height:h, dpr}).catch(() => null));
+      if (coverThumbs.size > 36) coverThumbs.delete(coverThumbs.keys().next().value);
+    }
+    coverThumbs.get(key).then(src => {
+      if (!src || cv.dataset.key !== key) return;
+      cv.width = src.width; cv.height = src.height;
+      cv.getContext('2d').drawImage(src, 0, 0);
+    });
+  }
+
+  /* ── designing the covers ── */
+  const coverTile = (value, inner, label) => `<button type="button" class="dt-pic-tile" data-action="coverpic:${esc(value)}" aria-pressed="${state.book.cover.pic === value}" aria-label="${esc(label)}">${inner}</button>`;
+  function picRow() {
+    return `<div class="dt-pic-row" role="group" aria-label="התמונה על הכריכה">
+      ${COVER_ARTS.map(a => coverTile('art:' + a.id, `<img src="${a.src}" alt="">`, 'איור: ' + a.name)).join('')}
+      ${photos.length ? coverTile('auto', '<span class="dt-pic-auto">אוטו׳</span>', 'אוטומטית: התמונה שהאלבום מציג הכי גדול') : ''}
+      ${ownCovers().map(([id, m]) => coverTile('own:' + id, `<img src="${m.url}" alt="">`, 'תמונה משלכם')).join('')}
+      ${photos.slice(0, 48).map(p => coverTile('photo:' + p.id, `<img src="${p.url}" alt="" loading="lazy">`, 'תמונה מ' + chapterTitle(p.day))).join('')}
+      <label class="dt-pic-tile dt-pic-add"><input type="file" accept="image/*" data-cover-input><span aria-hidden="true">+</span><span class="dt-sr-only">תמונה או איור משלכם</span></label></div>
+      <p class="dt-small">״אוטו׳״ בוחרת לבד את התמונה שהאלבום מציג הכי גדול. ב־+ מוסיפים תמונה או איור משלכם; הם לא נכנסים לאלבום.</p>
+      <p class="dt-small dt-photo-status" role="status" data-photo-status></p>`;
+  }
+  const clothRow = () => `<h3 class="dt-dialog-sub">צבע הבד</h3><div class="dt-swatches" role="radiogroup" aria-label="צבע הבד">${Booklet.CLOTHS.map(k => `<button type="button" class="dt-swatch" role="radio" aria-checked="${state.book.cover.cloth === k.id}" data-action="covercloth:${k.id}"><span style="background:${k.base}" aria-hidden="true"></span>${k.name}</button>`).join('')}</div>`;
+  const coverStickerRow = title => `<h3 class="dt-dialog-sub">${title}</h3><div class="dt-cover-stickers" role="radiogroup" aria-label="${title}">${stickerCatalog.map(s => `<button type="button" role="radio" aria-checked="${state.book.cover.sticker === s.id}" data-action="coversticker:${s.id}" aria-label="${esc(s.label)}">${stickerEl(s, false)}</button>`).join('')}</div>`;
+  function frontOptions() {
+    const t = state.book.cover.tpl;
+    return (t === 'map' ? `<p class="dt-small">כל המקומות של הספר, בעיצוב המפה שבחרתם. השם יושב על כרטיס בראש הכריכה.</p><div class="dt-controls">${button('עיצוב המפה', 'mapdesign', 'secondary')}</div>`
+      : t === 'label' ? '' : `<h3 class="dt-dialog-sub">התמונה על הכריכה</h3>${picRow()}`)
+      + (t === 'frame' || t === 'label' ? clothRow() : '')
+      + (t === 'label' ? coverStickerRow('המדבקה מעל התווית') : t === 'postcard' ? coverStickerRow('מה מופיע על הבול') : '')
+      + `<p class="dt-small">השם, השורה הקטנה מעליו, המשפט ומי בטיול נלקחים מפרטי הספר.</p><div class="dt-controls">${button('פרטי הספר', 'bookinfo', 'secondary')}</div>`;
+  }
+  function backOptions() {
+    const k = state.book.back, t = k.tpl;
+    let extra = '';
+    if (t === 'quote') {
+      const auto = quoteFor('');
+      extra = `<label class="dt-field"><span>הציטוט</span><select data-backquote><option value="">אוטומטית${auto ? ': ' + esc(clipText(auto.text, 40)) : ''}</option>${state.notes.map(n => `<option value="${esc(n.id)}" ${k.quote === n.id ? 'selected' : ''}>${esc(n.type)}: ${esc(clipText(n.text, 48))}</option>`).join('')}</select></label>`
+        + (state.notes.length ? '' : '<p class="dt-small">עוד אין רגעים בספר. עד שיהיו, מופיע כאן משפט קטן משלנו.</p>') + clothRow() + coverStickerRow('המדבקה');
+    } else if (t === 'mosaic') {
+      const n = [12, 9, 6, 4, 2, 1].find(x => x <= photos.length);
+      extra = (n ? `<p class="dt-small">${n === 1 ? 'תמונה אחת' : n + ' תמונות'} מהספר, בתורות מכל הפרקים${n < 12 ? ' (עם עוד תמונות ייכנסו עד 12)' : ''}.</p>` : '<p class="dt-small">כשיהיו תמונות בספר, הן ייכנסו לכאן לבד. עד אז מופיעה כאן ״לא סוף הדרך״.</p>') + clothRow();
+    }
+    else if (t === 'stats') extra = '<p class="dt-small">המספרים מתעדכנים לבד: ימים, מקומות, קילומטרים, תמונות, רגעים ומנות.</p>';
+    else if (t === 'art') extra = '<p class="dt-small">אותה תמונה כמו בכריכה, עם רצועת נייר למילים.</p>';
+    return extra + `<label class="dt-field"><span>מילים לכריכה האחורית</span><textarea data-backtext rows="2" maxlength="300" placeholder="כרך ראשון.&#10;עוד הרבה דפים למלא.">${esc(k.text)}</textarea></label>`;
+  }
+  const clipText = (s, n) => (s = String(s).replace(/\s+/g, ' ').trim()).length > n ? s.slice(0, n - 1) + '…' : s;
+  function coverDesignMarkup() {
+    if (!Booklet) return `<h2>הכריכות</h2><p>מנוע ההדפסה לא נטען במכשיר הזה, ולכן אי אפשר לעצב כאן את הכריכות.</p><div class="dt-controls">${button('סגירה', 'close', 'secondary')}</div>`;
+    const back = coverSide === 'back', list = back ? Booklet.BACKS : Booklet.FRONTS, current = back ? state.book.back.tpl : state.book.cover.tpl;
+    return `<h2>הכריכות</h2><p class="dt-small">מה שבוחרים כאן מופיע על הכריכות באפליקציה ובספר המודפס.</p>
+      <div class="dt-cover-sides" role="group" aria-label="איזה צד של הספר"><button type="button" data-action="coverside:front" aria-pressed="${!back}">הכריכה</button><button type="button" data-action="coverside:back" aria-pressed="${back}">הכריכה האחורית</button></div>
+      <div class="dt-look-grid dt-cover-grid" role="radiogroup" aria-label="${back ? 'עיצוב הכריכה האחורית' : 'עיצוב הכריכה'}">${list.map(x => `<button type="button" class="dt-look-card" role="radio" aria-checked="${current === x.id}" data-action="${back ? 'backtpl' : 'covertpl'}:${x.id}">
+        <canvas class="dt-cover-card" data-cover-card="${back ? 'back' : 'front'}:${x.id}" aria-hidden="true"></canvas><strong>${x.name}</strong></button>`).join('')}</div>
+      ${back ? backOptions() : frontOptions()}
+      <div class="dt-controls">${button('סיום', 'close', 'accent')}</div>`;
+  }
+  function coverDesignDialog(side) {
+    if (side) coverSide = side === 'back' ? 'back' : 'front';
+    openDialog(`<div data-coverdesign>${coverDesignMarkup()}</div>`);
+    paintCoverCards();
+  }
+  function paintCoverCards() {
+    const host = $('dt-overlay').querySelector('[data-coverdesign]');
+    if (!host || !Booklet) return;
+    const data = coverData();
+    host.querySelectorAll('[data-cover-card]').forEach(cv => {
+      const [side, tpl] = cv.dataset.coverCard.split(':');
+      paintThumb(cv, side, side === 'back' ? {...data, back:{...data.back, tpl}} : {...data, tpl});
+    });
+  }
+  function repaintCoverDesign() {
+    const host = $('dt-overlay').querySelector('[data-coverdesign]');
+    if (!host) return;
+    const focused = document.activeElement?.dataset?.action, dialog = host.closest('.dt-dialog'), top = dialog ? dialog.scrollTop : 0;
+    const rows = [...host.querySelectorAll('.dt-pic-row,.dt-cover-stickers')].map(r => r.scrollLeft);
+    host.innerHTML = coverDesignMarkup();
+    if (dialog) dialog.scrollTop = top;
+    host.querySelectorAll('.dt-pic-row,.dt-cover-stickers').forEach((r, i) => { r.scrollLeft = rows[i] || 0; });
+    if (focused) host.querySelector(`[data-action="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+    paintCoverCards();
+  }
+  const validPic = v => v === 'auto' || (v.startsWith('art:') && COVER_ARTS.some(a => 'art:' + a.id === v)) || (v.startsWith('photo:') && photos.some(p => 'photo:' + p.id === v)) || (v.startsWith('own:') && media.has(v.slice(4)));
+  function setCover(kind, value) {
+    const b = state.book, c = b.cover;
+    let said = '';
+    if (kind === 'covertpl' && FRONT_TPLS.includes(value)) { c.tpl = value; said = 'הכריכה: ' + coverName('front'); }
+    else if (kind === 'backtpl' && BACK_TPLS.includes(value)) { b.back.tpl = value; said = 'הכריכה האחורית: ' + coverName('back'); }
+    else if (kind === 'coverpic' && validPic(value)) { c.pic = value; said = value === 'auto' ? 'הכריכה תציג לבד את התמונה הבולטת באלבום' : 'התמונה על הכריכה הוחלפה'; }
+    else if (kind === 'covercloth' && CLOTH_IDS.includes(value)) { c.cloth = value; said = 'בד ' + (Booklet?.CLOTHS.find(k => k.id === value)?.name || ''); }
+    else if (kind === 'coversticker' && stickerById[value]) { c.sticker = value; said = 'המדבקה: ' + stickerById[value].label; }
+    else return;
+    save(); repaintCoverDesign(); refresh(); announce(said);
+  }
+  /* A picture of the family's own for the cover (an illustration, say): kept with the book, never placed in the album.
+     The last few are kept to choose from; older ones not on the cover are let go. */
+  async function importCoverImage(file) {
+    if (!file) return;
+    photoStatus('מכינים את התמונה…');
+    try {
+      const {blob, w, h} = await normalizePhoto(file), id = 'c-' + uid(), added = Date.now();
+      try { await photoWrite('put', {id, book:BOOK_ID, kind:'cover', day:'', file:blob, name:'cover.jpg', w, h, added}); } catch { /* kept for this visit only */ }
+      media.set(id, {url:URL.createObjectURL(blob), w, h, kind:'cover', added});
+      state.book.cover.pic = 'own:' + id;
+      ownCovers().slice(0, -4).forEach(([old, m]) => {
+        if ('own:' + old === state.book.cover.pic) return;
+        photoWrite('delete', old).catch(() => {}); URL.revokeObjectURL(m.url); media.delete(old);
+      });
+      save(); repaintCoverDesign(); refresh(); announce('התמונה שלכם על הכריכה');
+    } catch { photoStatus(isHeic(file) ? 'תמונת HEIC לא נפתחת בדפדפן הזה (באפליקציה היא כן נפתחת)' : 'הקובץ לא נפתח כתמונה'); }
+  }
+  function setBackText(value) {
+    state.book.back.text = str(value, 300);
+    clearTimeout(backTextTimer);
+    backTextTimer = setTimeout(() => { save(); paintCoverCards(); refresh(); }, 450);
+  }
   /* ───────────── The book: spreads, bookmarks, committing a page ───────────── */
   const spreadBase = n => single ? n : n - (n % 2);
   const step = () => single ? 1 : 2;
@@ -1527,7 +1808,7 @@
     const b = spreadBase(cursor), ch = sections[sectionOf(cursor)].name;
     $('dt-pagestatus').textContent = ch + ' · ' + (single ? `עמוד ${b + 1} מתוך ${PAGE_COUNT}` : `עמודים ${b + 1}–${b + 2} מתוך ${PAGE_COUNT}`);
   }
-  function commitSpread(el) { $('dt-stage').replaceChildren(el); currentSpread = el; updateChrome(); mountMaps(); measureCards(); }
+  function commitSpread(el) { $('dt-stage').replaceChildren(el); currentSpread = el; updateChrome(); mountMaps(); mountCovers(); measureCards(); }
   const captureDraft = () => {
     const f = root.querySelector('#dt-note-form');
     if (f) { state.draft = {text:f.elements.text.value, day:f.elements.day.value, type:f.elements.type.value, who:f.elements.who.value}; save(); }
@@ -2077,7 +2358,7 @@
       }
       const mine = data.filter(r => r.file && (r.book || FIRST_BOOK) === BOOK_ID);
       photos = mine.filter(r => (r.kind || 'photo') === 'photo').map(p => ({...p, persisted:true, url:URL.createObjectURL(p.file)}));
-      mine.filter(r => r.kind === 'dish').forEach(r => media.set(r.id, {url:URL.createObjectURL(r.file), w:r.w, h:r.h}));
+      mine.filter(r => r.kind === 'dish' || r.kind === 'cover').forEach(r => media.set(r.id, {url:URL.createObjectURL(r.file), w:r.w, h:r.h, kind:r.kind, added:r.added}));
       photosReady = true;
       if (busy) layoutDirty = true; else refresh();
     } catch { photosReady = true; /* no IndexedDB here: photos stay session-only */ }
@@ -2287,7 +2568,8 @@
         return {name:d.name, chapter:chapterTitle(d.chapter), where:d.where, note:d.note, img:dishPicture(d)?.url || '',
           recipe:r ? {ingredients:r.ingredients, steps:r.steps, note:r.note, source:r.source} : null};
       }) : [],
-      assets:{journey:assets.journey, kitchen:assets.kitchen, stickers:'assets/stickers.webp', grain:'assets/paper-grain.png'}
+      assets:{journey:assets.journey, kitchen:assets.kitchen, stickers:'assets/stickers.webp', grain:'assets/paper-grain.png'},
+      cover:coverData()
     };
   }
   /* Inside the Android app the file is handed to the phone (Downloads folder) piece by piece; the browser path below is unchanged. */
@@ -2499,6 +2781,9 @@
     else if (action === 'placeschapter') { if (chapterById(arg)) { placesAll = false; state.albumDay = arg; selectedId = null; save(); refresh(); MapKit?.instance('places')?.fit(true); } }
     // how the maps look, and the map that opens a chapter
     else if (action === 'mapdesign') mapDesignDialog();
+    else if (action === 'coverdesign') coverDesignDialog(arg);
+    else if (action === 'coverside') { coverSide = arg === 'back' ? 'back' : 'front'; repaintCoverDesign(); }
+    else if (['covertpl', 'backtpl', 'coverpic', 'covercloth', 'coversticker'].includes(action)) setCover(action, arg);
     else if (action === 'mapstyle') setMapLook('style', arg);
     else if (action === 'mapmarker') setMapLook('marker', arg);
     else if (action === 'openerleave') {
@@ -2624,12 +2909,15 @@
       if (files.length) importPhotos(files, validChapter(day));
     }
     else if (t.hasAttribute('data-dish-input')) { const file = t.files[0], id = t.dataset.dishInput; t.value = ''; if (file) importDishPhoto(file, id); }
+    else if (t.hasAttribute('data-cover-input')) { const file = t.files[0]; t.value = ''; if (file) importCoverImage(file); }
+    else if (t.hasAttribute('data-backquote')) { state.book.back.quote = t.value; save(); paintCoverCards(); refresh(); announce('הציטוט לכריכה האחורית נבחר'); }
     else if (t.closest('#dt-note-form')) captureDraft();
   });
   root.addEventListener('input', e => {
     const t = e.target;
     if (t.closest('#dt-note-form')) captureDraft();
     else if (t.hasAttribute('data-search-input')) search.q = t.value;
+    else if (t.hasAttribute('data-backtext')) setBackText(t.value);
   });
   root.addEventListener('submit', e => {
     if (!e.target.dataset.form) return;
@@ -2707,6 +2995,8 @@
   // The Android app asks this on the back button: true means "handled here" (an open dialog was closed), otherwise it leaves the app.
   window.dtBack = () => { if ($('dt-overlay').hidden) return false; closeDialog(); return true; };
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pullNativePhotos(); });
+  // a cover is drawn for the page's own shape: draw it again when the page changes size
+  window.addEventListener('resize', () => { clearTimeout(coverResizeTimer); coverResizeTimer = setTimeout(mountCovers, 300); });
 
   setupGestures();
   setupBoard();
