@@ -1,7 +1,10 @@
-/* Daytripping / Book edition 7
-   The whole app is the book. Data stays in the browser. The map, route, place search and nearby
-   suggestions use free OpenStreetMap services (geo.js / map.js) and degrade honestly when offline.
-   Structure: state → page renderers → turning (buttons, bookmarks, keys, swipe) → dialogs/photos → events. */
+/* Daytripping / Book edition 10 (app 3.0)
+   A travel journal whose product is the album. One book per trip, kept on a shelf. A book has chapters (a day, a
+   place: the family decides), places saved on a map, moments in words, the food we ate, the photos, and the album
+   pages that lay themselves out; the PDF booklet is the printed book. Everything stays on the device; the map and
+   place search use free OpenStreetMap services (geo.js / map.js).
+   Structure: shelf & state → page renderers → turning (buttons, bookmarks, keys, swipe) → dialogs, places, photos,
+   food, printing → events. */
 (() => {
   'use strict';
   const root = document.getElementById('daytripping');
@@ -9,14 +12,19 @@
   const $ = id => root.querySelector('#' + id);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-  const PAGE_COUNT = 20, LAST = PAGE_COUNT - 1;
-  const STORAGE_KEY = 'daytripping-book-v5'; // unchanged so existing local data keeps working
-  const BOOK_VERSION = '2.1';
+  const PAGE_COUNT = 18, LAST = PAGE_COUNT - 1;
+  const SHELF_KEY = 'daytripping-shelf-v1', LEGACY_KEY = 'daytripping-book-v5', FIRST_BOOK = 'b-first';
+  const BOOK_VERSION = '3.0';
   const assets = {journey:'assets/journey.webp', kitchen:'assets/kitchen.webp'};
-  const days = ['שישי','שבת','ראשון'];
-  const chapters = [
-    {name:'הטיול', start:0}, {name:'רשימות', start:2}, {name:'מסלול', start:4}, {name:'מתכונים', start:6},
-    {name:'יומן', start:12}, {name:'תמונות', start:14}, {name:'האלבום', start:16}
+  /* Every page of the app by name, so links never depend on a number. */
+  const P = {cover:0, contents:1, journey:2, places:3, write:4, moments:5, food:6, dish:7, addPhotos:8, photos:9,
+    album:10, stickers:11, auto:12, design:13, pack:14, shop:15, print:16, back:17};
+  /* The bookmark tabs and the pages each one holds (the back cover belongs with the front). */
+  const sections = [
+    {name:'הספר', start:P.cover, pages:[P.cover, P.contents, P.back]}, {name:'המסע', start:P.journey, pages:[P.journey, P.places]},
+    {name:'רגעים', start:P.write, pages:[P.write, P.moments]}, {name:'אוכל', start:P.food, pages:[P.food, P.dish]},
+    {name:'תמונות', start:P.addPhotos, pages:[P.addPhotos, P.photos]}, {name:'האלבום', start:P.album, pages:[P.album, P.stickers, P.auto]},
+    {name:'הדפסה', start:P.design, pages:[P.design, P.print]}, {name:'רשימות', start:P.pack, pages:[P.pack, P.shop]}
   ];
   const stickerNames = ['קפה בדרך','בין הטיפות','חום בבקתה','חומוס בצהריים','רגע בעדשה','עוד דרך קטנה'];
   const positions = ['0% 0%','50% 0%','100% 0%','0% 100%','50% 100%','100% 100%'];
@@ -100,48 +108,175 @@
     }
     return out;
   }
-  const fresh = {
-    version:5,
-    lists:{
-      pack:[...makeItems(['תחתונים','גרביים','חולצות','גופיות','סווטשירטים','בגדים לנונה','הפתעות וחטיפים','בירות','מגבונים','כלי אוכל וישבנון','פיג׳מות','מוצצים','שמיכי'], true),
-            ...makeItems(['דברי רחצה','עוד מוצצים','אביזרי שיער','בובות וספרים','אייפד','סטרימר','מטענים','מגבות','טמפונים'])],
-      morning:makeItems(['מעילים ומטריות','מים לנו ולרות','תיק הכלבה לאיציק']),
-      pharmacy:makeItems(['נובימול','בדיקת הריון']),
-      grocery:makeItems(['חלב','סקוויזים','פסטה','פטריות','שמנת','שום','חמאה','גבינה קשה צמחונית','לחם','אבוקדו','עגבניות','מלפפון','קמח','ביצים','אבקת אפייה','קקאו','שוקולד'])
-    },
-    stops:[
-      {id:uid(), name:'יוצאים מגבעתיים', note:'מים, מעילים וכל הדברים של הבוקר', lat:32.0714, lon:34.8100},
-      {id:uid(), name:'אצל איציק', note:'משאירים את הכלבה בידיים טובות'},   // a private address: the family marks it on the map themselves
-      {id:uid(), name:'חומוס ברמת ישי', note:'עוצרים לארוחת צהריים', lat:32.7040, lon:35.1690},
-      {id:uid(), name:'הצימר בקלע אלון', note:'פורקים, מכינים קפה ומתחילים לנוח', lat:33.1319, lon:35.6864}
-    ],
-    stage:0, prefs:{pharmacy:true, grocery:true, fuel:true, breaks:true, food:false, outdoors:true, play:false, sights:false, toilets:false, live:false}, detour:10, radius:5,
-    notes:[], draft:{text:'', day:'שישי', type:'רגע קטן'}, albumDay:'שישי', albumAt:{},
-    board:boardFromOldStickers({'שישי':[5], 'שבת':[1,0], 'ראשון':[2]}), servings:{0:2,1:2,2:2,3:2}, ingredientChecks:{}, quiet:false,
-    cursor:0 // the page the reader was last on; the book reopens there
+  /* ───────────── The shelf: one book per trip ─────────────
+     The first book keeps the storage key it always had, so a family upgrading from 2.x finds everything in place.
+     Another book has its own key; switching books reloads the app on that book. */
+  let storageAvailable = true;
+  const readJSON = key => {
+    try { return JSON.parse(localStorage.getItem(key) || 'null'); }
+    catch (error) { if (!error || error.name !== 'SyntaxError') storageAvailable = false; return null; }
   };
-  let state = structuredClone(fresh), storageAvailable = true;
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    if (saved && saved.version === 5 && saved.lists && saved.stops?.length && Array.isArray(saved.notes)) {
-      state = {...fresh, ...saved, lists:{...fresh.lists, ...saved.lists}, prefs:{...fresh.prefs, ...saved.prefs},
-        draft:{...fresh.draft, ...saved.draft}, servings:{...fresh.servings, ...saved.servings}};
-      // Older saves kept stickers as a list of sprite positions per day; they become movable items on the day's board.
-      state.board = cleanBoard(saved.board || boardFromOldStickers(saved.stickers));
-      // which page of each day the album was open at
-      state.albumAt = Object.fromEntries(Object.entries(saved.albumAt && typeof saved.albumAt === 'object' ? saved.albumAt : {}).filter(([, i]) => Number.isInteger(i) && i >= 0));
-      delete state.stickers;
-      // Older saves had no ids or coordinates: give the well-known sample stops their places, leave the rest to be marked on the map.
-      const known = Object.fromEntries(fresh.stops.filter(x => Number.isFinite(x.lat)).map(x => [x.name, x]));
-      state.stops = state.stops.map(x => {
-        const out = {id:x.id || uid(), name:String(x.name || 'תחנה'), note:String(x.note || '')};
-        if (Number.isFinite(x.lat) && Number.isFinite(x.lon)) { out.lat = x.lat; out.lon = x.lon; }
-        else if (known[x.name]) { out.lat = known[x.name].lat; out.lon = known[x.name].lon; }
-        return out;
-      });
-      state.stage = Math.min(Math.max(0, Number(state.stage) || 0), state.stops.length - 1);
-    }
-  } catch { storageAvailable = false; }
+  const writeJSON = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+  let shelf = readJSON(SHELF_KEY);
+  if (!shelf || !Array.isArray(shelf.books) || !shelf.books.some(b => b && typeof b.id === 'string' && typeof b.key === 'string')) {
+    shelf = {v:1, current:FIRST_BOOK, books:[{id:FIRST_BOOK, key:LEGACY_KEY, title:'', created:Date.now(), updated:Date.now()}]};
+  }
+  shelf.books = shelf.books.filter(b => b && typeof b.id === 'string' && typeof b.key === 'string');
+  const bookEntry = shelf.books.find(b => b.id === shelf.current) || shelf.books[0];
+  shelf.current = bookEntry.id;
+  const BOOK_ID = bookEntry.id, STORAGE_KEY = bookEntry.key;
+
+  /* ───────────── A book's state (version 6) ───────────── */
+  const legacyRecipes = [
+    {titlePlain:'פסטה שמנת, שום ופטריות', when:'שישי בערב', time:'25 דקות',
+      ingredients:[['פסטה',250,'גרם'],['פטריות',250,'גרם'],['שמנת לבישול',200,'מ״ל'],['שום',2,'שיניים'],['חמאה',20,'גרם'],['גבינה קשה צמחונית',40,'גרם']],
+      method:['מרתיחים מים עם מלח ומבשלים את הפסטה. שומרים חצי כוס ממי הבישול.','פורסים את הפטריות וצורבים בחמאה במחבת רחבה. מוסיפים שום קצוץ ומערבבים כחצי דקה.','מוסיפים שמנת ומבשלים בעדינות 3–4 דקות. מצרפים פסטה וגבינה, ומדללים במעט ממי הבישול לפי הצורך.'],
+      tip:'המצרכים ל־2 סועדים.'},
+    {titlePlain:'לחם שום וסלט אבוקדו', when:'לצד ארוחת ערב', time:'15 דקות',
+      ingredients:[['לחם',4,'פרוסות'],['שום',1,'שן'],['חמאה',20,'גרם'],['אבוקדו',1,'יחידה'],['עגבניות',2,'יחידות'],['מלפפון',1,'יחידה']],
+      method:['מערבבים חמאה רכה עם שום כתוש. מורחים על הלחם וקולים במחבת משני הצדדים.','חותכים אבוקדו, עגבניות ומלפפון לקוביות. מערבבים ומתבלים במלח, שמן זית ומעט לימון אם הבאתם.'],
+      tip:'מתאים למחבת — אין צורך בתנור.'},
+    {titlePlain:'פנקייקים של בוקר', when:'שבת בבוקר', time:'20 דקות',
+      ingredients:[['קמח',1,'כוס'],['חלב',0.75,'כוס'],['ביצים',1,'יחידה'],['אבקת אפייה',1,'כפית'],['חמאה',20,'גרם']],
+      method:['מערבבים בקערה קמח ואבקת אפייה. מוסיפים ביצה וחלב, וטורפים רק עד שהבלילה אחידה.','מחממים מחבת על אש בינונית ומשמנים במעט חמאה. יוצקים עיגולים קטנים.','כשהשוליים מתייצבים ומופיעות בועות, הופכים לעוד דקה בערך. מגישים עם מה שאוהבים.'],
+      tip:'הכמויות כאן מכינות כ־8 פנקייקים קטנים.'},
+    {titlePlain:'שוקו של יום גשום', when:'שבת אחר הצהריים', time:'10 דקות',
+      ingredients:[['חלב',400,'מ״ל'],['קקאו',2,'כפיות'],['שוקולד',40,'גרם']],
+      method:['מערבבים בסיר קטן את הקקאו עם מעט חלב, כדי לפתוח את הגושים.','מוסיפים את שאר החלב ואת השוקולד ומחממים בעדינות תוך ערבוב.','מוזגים לספלים. מניחים לכוס של רות להתקרר לפני שמגישים.'],
+      tip:'אפשר להוסיף קינמון אם יש במזוודה.'}
+  ];
+  /* The four recipes of the first book become dishes it remembers, with their recipes kept in full. */
+  const legacyDishes = () => legacyRecipes.map((r, i) => ({
+    id:'dish-first-' + i, name:r.titlePlain, chapter:['שישי', 'שישי', 'שבת', 'שבת'][i], where:'בבקתה', note:r.when + ' · ' + r.time,
+    img:i === 0 ? {kind:'art', ref:'kitchen'} : null,
+    recipe:{source:'מהספר שלנו', url:'', lang:'he', ingredients:r.ingredients.map(([name, qty, unit]) => `${name} · ${qty} ${unit}`), steps:r.method.slice(), note:r.tip}
+  }));
+  const LEGACY_CHAPTERS = [{id:'שישי', title:'שישי', sub:'בדרך צפונה.', date:''}, {id:'שבת', title:'שבת', sub:'חום בבקתה.', date:''}, {id:'ראשון', title:'ראשון', sub:'עוד קצת יחד.', date:''}];
+  const LEGACY_BOOK = {eyebrow:'A WEEKEND IN THE NORTH', title:'Day tripping.', sub:'גשם בדרך.\nחום בבקתה.', who:'סטיב, רוני ורות', when:'דצמבר 2026'};
+  const sampleLists = () => ({
+    pack:[...makeItems(['תחתונים','גרביים','חולצות','גופיות','סווטשירטים','בגדים לנונה','הפתעות וחטיפים','בירות','מגבונים','כלי אוכל וישבנון','פיג׳מות','מוצצים','שמיכי'], true),
+          ...makeItems(['דברי רחצה','עוד מוצצים','אביזרי שיער','בובות וספרים','אייפד','סטרימר','מטענים','מגבות','טמפונים'])],
+    morning:makeItems(['מעילים ומטריות','מים לנו ולרות','תיק הכלבה לאיציק']),
+    pharmacy:makeItems(['נובימול','בדיקת הריון']),
+    grocery:makeItems(['חלב','סקוויזים','פסטה','פטריות','שמנת','שום','חמאה','גבינה קשה צמחונית','לחם','אבוקדו','עגבניות','מלפפון','קמח','ביצים','אבקת אפייה','קקאו','שוקולד'])
+  });
+  const NOTE_TYPES = ['רגע קטן', 'ציטוט', 'סיפור', 'משהו מצחיק', 'לזכור'];
+  const MAP_STYLES = ['vintage'], MARKERS = ['pins'];
+  const blankBook = info => ({
+    version:6,
+    book:{eyebrow:String(info.eyebrow || 'OUR TRAVEL JOURNAL'), title:String(info.title || 'הטיול שלנו'), sub:String(info.sub || ''), who:String(info.who || ''), when:String(info.when || ''),
+      cover:{tpl:'art', art:'journey'}, back:{tpl:'road', text:''}, mapStyle:'vintage', marker:'pins'},
+    chapters:Array.isArray(info.chapters) && info.chapters.length ? info.chapters : [{id:uid(), title:'היום הראשון', sub:'', date:''}],
+    places:[], notes:[], dishes:[],
+    lists:{pack:[], morning:[], grocery:[], pharmacy:[]},
+    board:{}, albumDay:'', albumAt:{}, dishAt:'',
+    draft:{text:'', day:'', type:NOTE_TYPES[0], who:''},
+    auto:{chapters:'date', select:'all', captions:'chapter', moments:true, openers:true, per:DEFAULT_PER, plan:'mix'},
+    print:{format:'a5', mode:'pages', parts:{places:true, moments:true, food:true}},
+    quiet:false, cursor:0
+  });
+  /* A fresh first book: the weekend in the north the app was made for. */
+  function sampleBook() {
+    const s = blankBook({...LEGACY_BOOK, chapters:structuredClone(LEGACY_CHAPTERS)});
+    s.places = [
+      {id:uid(), name:'יוצאים מגבעתיים', note:'מים, מעילים וכל הדברים של הבוקר', lat:32.0714, lon:34.8100, chapter:'שישי'},
+      {id:uid(), name:'חומוס ברמת ישי', note:'עוצרים לארוחת צהריים', lat:32.7040, lon:35.1690, chapter:'שישי'},
+      {id:uid(), name:'הצימר בקלע אלון', note:'פורקים, מכינים קפה ומתחילים לנוח', lat:33.1319, lon:35.6864, chapter:'שישי'}
+    ];
+    s.lists = sampleLists();
+    s.dishes = legacyDishes();
+    s.board = boardFromOldStickers({'שישי':[5], 'שבת':[1,0], 'ראשון':[2]});
+    s.albumDay = 'שישי';
+    return s;
+  }
+  /* 2.x kept a route of stops, four fixed recipes and three fixed days. The days become chapters (same ids, so the
+     album, the photos and the moments stay where they were), the stops become saved places, the recipes dishes. */
+  const OLD_PAGE = [0, 1, 14, 15, 3, 3, 6, 7, 7, 7, 7, 6, 4, 5, 8, 9, 10, 10, 11, 17];
+  function fromV5(saved) {
+    const s = blankBook({...LEGACY_BOOK, chapters:structuredClone(LEGACY_CHAPTERS)});
+    const extra = Object.keys(saved.board && typeof saved.board === 'object' ? saved.board : {}).filter(d => !LEGACY_CHAPTERS.some(c => c.id === d));
+    extra.forEach(d => s.chapters.push({id:d, title:d, sub:'', date:''}));
+    s.places = (Array.isArray(saved.stops) ? saved.stops : []).filter(x => x && x.name).map(x => {
+      const out = {id:x.id || uid(), name:String(x.name), note:String(x.note || ''), chapter:'שישי'};
+      if (Number.isFinite(x.lat) && Number.isFinite(x.lon)) { out.lat = x.lat; out.lon = x.lon; }
+      return out;
+    });
+    s.notes = saved.notes;
+    s.lists = {...sampleLists(), ...saved.lists};
+    s.dishes = legacyDishes();
+    s.board = saved.board || boardFromOldStickers(saved.stickers);
+    s.albumDay = saved.albumDay; s.albumAt = saved.albumAt;
+    s.draft = {...s.draft, ...(saved.draft || {})};
+    s.quiet = !!saved.quiet;
+    s.cursor = OLD_PAGE[Number(saved.cursor) || 0] || 0;
+    return s;
+  }
+  const str = (v, max = 400) => String(v ?? '').slice(0, max);
+  /* Whatever was stored is checked field by field, so a damaged or half-written save cannot break the book. */
+  function cleanV6(s) {
+    const out = blankBook({});
+    const b = s.book && typeof s.book === 'object' ? s.book : {};
+    out.book = {eyebrow:str(b.eyebrow, 80), title:str(b.title, 80) || 'הטיול שלנו', sub:str(b.sub, 200), who:str(b.who, 120), when:str(b.when, 80),
+      cover:{tpl:'art', art:'journey', ...(b.cover && typeof b.cover === 'object' ? b.cover : {})}, back:{tpl:'road', text:'', ...(b.back && typeof b.back === 'object' ? b.back : {})},
+      mapStyle:MAP_STYLES.includes(b.mapStyle) ? b.mapStyle : 'vintage', marker:MARKERS.includes(b.marker) ? b.marker : 'pins'};
+    const seen = new Set();
+    out.chapters = (Array.isArray(s.chapters) ? s.chapters : []).filter(c => c && typeof c.id === 'string' && c.id && !seen.has(c.id) && seen.add(c.id))
+      .map(c => ({id:c.id, title:str(c.title, 60) || 'פרק', sub:str(c.sub, 120), date:/^\d{4}-\d{2}-\d{2}$/.test(c.date || '') ? c.date : ''}));
+    if (!out.chapters.length) out.chapters = [{id:uid(), title:'היום הראשון', sub:'', date:''}];
+    const ok = id => out.chapters.some(c => c.id === id) ? id : out.chapters[0].id;
+    out.places = (Array.isArray(s.places) ? s.places : []).filter(x => x && typeof x.id === 'string').map(x => {
+      const p = {id:x.id, name:str(x.name, 150) || 'מקום', note:str(x.note, 300), chapter:ok(x.chapter)};
+      if (Number.isFinite(x.lat) && Number.isFinite(x.lon)) { p.lat = x.lat; p.lon = x.lon; }
+      if (typeof x.sticker === 'string' && stickerById[x.sticker]) p.sticker = x.sticker;
+      return p;
+    });
+    out.notes = (Array.isArray(s.notes) ? s.notes : []).filter(n => n && typeof n.id === 'string' && typeof n.text === 'string')
+      .map(n => ({id:n.id, day:ok(n.day), type:str(n.type, 40) || NOTE_TYPES[0], text:str(n.text, 8000), who:str(n.who, 60)}));
+    out.dishes = (Array.isArray(s.dishes) ? s.dishes : []).filter(d => d && typeof d.id === 'string').map(d => ({
+      id:d.id, name:str(d.name, 120) || 'מנה', chapter:ok(d.chapter), where:str(d.where, 150), note:str(d.note, 1000),
+      img:d.img && typeof d.img === 'object' && ['photo', 'gen', 'art', 'book'].includes(d.img.kind) ? {kind:d.img.kind, ref:str(d.img.ref, 200), ...(d.img.prompt ? {prompt:str(d.img.prompt, 300)} : {})} : null,
+      recipe:d.recipe && typeof d.recipe === 'object' ? {source:str(d.recipe.source, 120), url:str(d.recipe.url, 500), lang:str(d.recipe.lang, 8),
+        ingredients:(Array.isArray(d.recipe.ingredients) ? d.recipe.ingredients : []).map(x => str(x, 200)).slice(0, 60),
+        steps:(Array.isArray(d.recipe.steps) ? d.recipe.steps : []).map(x => str(x, 1200)).slice(0, 40), note:str(d.recipe.note, 600), title:str(d.recipe.title, 150)} : null
+    }));
+    const lists = s.lists && typeof s.lists === 'object' ? s.lists : {};
+    out.lists = Object.fromEntries(['pack', 'morning', 'grocery', 'pharmacy'].map(k => [k, (Array.isArray(lists[k]) ? lists[k] : []).filter(x => x && typeof x.text === 'string').map(x => ({id:x.id || uid(), text:str(x.text, 200), done:!!x.done}))]));
+    out.board = cleanBoard(s.board);
+    for (const day of Object.keys(out.board)) if (!out.chapters.some(c => c.id === day)) delete out.board[day];
+    out.albumDay = ok(s.albumDay);
+    out.albumAt = Object.fromEntries(Object.entries(s.albumAt && typeof s.albumAt === 'object' ? s.albumAt : {}).filter(([d, i]) => Number.isInteger(i) && i >= 0 && out.chapters.some(c => c.id === d)));
+    out.dishAt = out.dishes.some(d => d.id === s.dishAt) ? s.dishAt : (out.dishes[0]?.id || '');
+    const draft = s.draft && typeof s.draft === 'object' ? s.draft : {};
+    out.draft = {text:str(draft.text, 8000), day:ok(draft.day), type:str(draft.type, 40) || NOTE_TYPES[0], who:str(draft.who, 60)};
+    const auto = s.auto && typeof s.auto === 'object' ? s.auto : {}, print = s.print && typeof s.print === 'object' ? s.print : {};
+    out.auto = {chapters:auto.chapters === 'manual' ? 'manual' : 'date', select:auto.select === 'best' ? 'best' : 'all', captions:['chapter', 'date', 'none'].includes(auto.captions) ? auto.captions : 'chapter',
+      moments:auto.moments !== false, openers:auto.openers !== false, per:clamp(Math.round(Number(auto.per)) || DEFAULT_PER, 1, 6), plan:PAGE_PLANS.includes(auto.plan) ? auto.plan : 'mix'};
+    const parts = print.parts && typeof print.parts === 'object' ? print.parts : {};
+    out.print = {format:['a5', 'a4', 'square', 'landscape'].includes(print.format) ? print.format : 'a5', mode:print.mode === 'booklet' ? 'booklet' : 'pages',
+      parts:{places:parts.places !== false, moments:parts.moments !== false, food:parts.food !== false}};
+    out.quiet = !!s.quiet;
+    out.cursor = Math.max(0, Math.min(LAST, Math.round(Number(s.cursor)) || 0));
+    return out;
+  }
+  let state;
+  {
+    const saved = readJSON(STORAGE_KEY);
+    try {
+      if (saved && saved.version === 6) state = cleanV6(saved);
+      else if (saved && saved.version === 5 && saved.lists && Array.isArray(saved.notes)) {
+        state = cleanV6(fromV5(saved));
+        // The upgrade is written at once, and the 2.x book is kept as it was (once) so nothing can be lost by it.
+        try {
+          if (!localStorage.getItem(STORAGE_KEY + '-2x')) localStorage.setItem(STORAGE_KEY + '-2x', JSON.stringify(saved));
+          writeJSON(STORAGE_KEY, state); writeJSON(SHELF_KEY, shelf);
+        } catch { /* the book still opens; it is saved on the next change */ }
+      }
+      else state = cleanV6(BOOK_ID === FIRST_BOOK ? sampleBook() : blankBook({title:bookEntry.title}));
+    } catch { state = cleanV6(sampleBook()); }
+  }
+  const chapterById = id => state.chapters.find(c => c.id === id) || null;
+  const chapterTitle = id => chapterById(id)?.title || '';
+  const validChapter = id => chapterById(id) ? id : state.chapters[0].id;
 
   /* Same query as the CSS: two pages only when there is room for a real spread. */
   const spreadQuery = matchMedia('(min-width:900px) and (min-height:560px) and (min-aspect-ratio:5/4)');
@@ -150,32 +285,20 @@
   let single = !spreadQuery.matches;
   let cursor = clampPage(state.cursor);
   let busy = false, pending = null, layoutDirty = false, exporting = null, lastPdfUrl = '';
-  let packGroup = 'pack', shoppingGroup = 'grocery', recipeMode = {}, photos = [];
+  let packGroup = 'pack', shoppingGroup = 'grocery', photos = [];
+  const media = new Map();      // pictures that are not album photos (a dish's photo or drawing): id -> {url, w, h}
   let currentSpread = null, announceTimer, dbPromise = null, dialogReturn = null, suppressClickUntil = 0;
 
-  const recipes = [
-    {title:'פסטה שמנת,<br>שום ופטריות.', titlePlain:'פסטה שמנת, שום ופטריות', when:'שישי בערב', time:'25 דקות',
-      ingredients:[['פסטה',250,'גרם'],['פטריות',250,'גרם'],['שמנת לבישול',200,'מ״ל','שמנת'],['שום',2,'שיניים'],['חמאה',20,'גרם'],['גבינה קשה צמחונית',40,'גרם']],
-      method:['מרתיחים מים עם מלח ומבשלים את הפסטה. שומרים חצי כוס ממי הבישול.','פורסים את הפטריות וצורבים בחמאה במחבת רחבה. מוסיפים שום קצוץ ומערבבים כחצי דקה.','מוסיפים שמנת ומבשלים בעדינות 3–4 דקות. מצרפים פסטה וגבינה, ומדללים במעט ממי הבישול לפי הצורך.'],
-      tip:'המצרכים ל־2 סועדים. אפשר לשנות כמויות כאן למעלה.'},
-    {title:'לחם שום.<br>סלט של חופשה.', titlePlain:'לחם שום וסלט אבוקדו', when:'לצד ארוחת ערב', time:'15 דקות',
-      ingredients:[['לחם',4,'פרוסות'],['שום',1,'שן'],['חמאה',20,'גרם'],['אבוקדו',1,'יחידה'],['עגבניות',2,'יחידות'],['מלפפון',1,'יחידה']],
-      method:['מערבבים חמאה רכה עם שום כתוש. מורחים על הלחם וקולים במחבת משני הצדדים.','חותכים אבוקדו, עגבניות ומלפפון לקוביות. מערבבים ומתבלים במלח, שמן זית ומעט לימון אם הבאתם.'],
-      tip:'מתאים למחבת — אין צורך בתנור.'},
-    {title:'בוקר איטי.<br>פנקייקים חמים.', titlePlain:'פנקייקים של בוקר', when:'שבת בבוקר', time:'20 דקות',
-      ingredients:[['קמח',1,'כוס'],['חלב',0.75,'כוס'],['ביצים',1,'יחידה'],['אבקת אפייה',1,'כפית'],['חמאה',20,'גרם']],
-      method:['מערבבים בקערה קמח ואבקת אפייה. מוסיפים ביצה וחלב, וטורפים רק עד שהבלילה אחידה.','מחממים מחבת על אש בינונית ומשמנים במעט חמאה. יוצקים עיגולים קטנים.','כשהשוליים מתייצבים ומופיעות בועות, הופכים לעוד דקה בערך. מגישים עם מה שאוהבים.'],
-      tip:'הכמויות כאן מכינות כ־8 פנקייקים קטנים.'},
-    {title:'גשם בחלון.<br>שוקו בספלים.', titlePlain:'שוקו של יום גשום', when:'שבת אחר הצהריים', time:'10 דקות',
-      ingredients:[['חלב',400,'מ״ל'],['קקאו',2,'כפיות'],['שוקולד',40,'גרם']],
-      method:['מערבבים בסיר קטן את הקקאו עם מעט חלב, כדי לפתוח את הגושים.','מוסיפים את שאר החלב ואת השוקולד ומחממים בעדינות תוך ערבוב.','מוזגים לספלים. מניחים לכוס של רות להתקרר לפני שמגישים.'],
-      tip:'אפשר להוסיף קינמון אם יש במזוודה.'}
-  ];
-
-  const saveText = () => storageAvailable ? 'הרשימות והפתקים נשמרים במכשיר הזה' : 'השמירה חסומה כאן · השינויים זמניים עד סגירת הדף';
+  const saveText = () => storageAvailable ? 'הספר נשמר במכשיר הזה' : 'השמירה חסומה כאן · השינויים זמניים עד סגירת הדף';
+  /* Saves the book, and keeps its card on the shelf (title, dates, cover) up to date. */
   function save() {
     const was = storageAvailable;
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); storageAvailable = true; } catch { storageAvailable = false; }
+    try {
+      writeJSON(STORAGE_KEY, state);
+      Object.assign(bookEntry, {title:state.book.title, who:state.book.who, when:state.book.when, cover:state.book.cover, updated:Date.now()});
+      writeJSON(SHELF_KEY, shelf);
+      storageAvailable = true;
+    } catch { storageAvailable = false; }
     refreshSaveState();
     if (was && !storageAvailable) announce('השמירה חסומה בדפדפן הזה. השינויים יישארו רק עד סגירת הדף.');
   }
@@ -196,8 +319,8 @@
 
   /* ───────────── Page renderers ───────────── */
   const button = (label, action, style = '') => `<button type="button" class="dt-button ${style}" data-action="${action}">${label}</button>`;
-  const sticker = (index, extra = '') => `<span class="dt-sticker ${extra}" role="img" aria-label="${stickerNames[index]}" style="background-position:${positions[index]}"></span>`;
   const eyebrow = s => `<span class="dt-eyebrow">${s}</span>`;
+  const lines = text => esc(text).split('\n').filter(Boolean).join('<br>');
   const chevron = {
     prev:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
     next:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>'
@@ -215,36 +338,24 @@
   }
   const wrap = (n, content, kind = '', label = 'THE LITTLE GETAWAY') =>
     `<article class="dt-page ${kind}" data-page="${n}" aria-label="עמוד ${n + 1}"><div class="dt-page-inner">${content}</div>${folio(n, label)}</article>`;
-  const selectDays = (value, attrs = '') => `<select ${attrs}>${days.map(d => `<option ${d === value ? 'selected' : ''}>${d}</option>`).join('')}</select>`;
+  const selectChapter = (value, attrs = '') => `<select ${attrs}>${state.chapters.map(c => `<option value="${esc(c.id)}" ${c.id === value ? 'selected' : ''}>${esc(c.title)}</option>`).join('')}</select>`;
   const swipeIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M14 7l5 5-5 5"/></svg>';
 
   function listRows(key) {
     return state.lists[key].map(item => `<label class="dt-check-row ${item.done ? 'completed' : ''}"><input type="checkbox" data-list="${key}" data-item="${item.id}" ${item.done ? 'checked' : ''}><span class="dt-check-text">${esc(item.text)}</span><span class="dt-complete-label">${item.done ? (key === 'grocery' || key === 'pharmacy' ? 'נקנה' : 'מוכן') : 'להשלים'}</span></label>`).join('');
   }
   function listPage(n, key) {
-    const buying = n === 3, groups = buying ? [['grocery','סופר'],['pharmacy','סופר־פארם']] : [['pack','אריזה'],['morning','בבוקר']];
+    const buying = n === P.shop, groups = buying ? [['grocery','סופר'],['pharmacy','סופר־פארם']] : [['pack','אריזה'],['morning','בבוקר']];
     const arr = state.lists[key], done = arr.filter(x => x.done).length;
     return wrap(n, eyebrow(buying ? 'THE SHOPPING PAGES' : 'BEFORE WE GO') +
       `<h2>${buying ? 'עוד כמה דברים<br>בדרך.' : 'אורזים את<br>הדברים הקטנים.'}</h2>
-       <div class="dt-small">סימון משלים פריט; ביטול הסימון מחזיר אותו לרשימה.</div>
+       <div class="dt-small">סימון משלים פריט; ביטול הסימון מחזיר אותו לרשימה. רשימה אפשר גם להדביק בעמוד אלבום.</div>
        <div class="dt-controls dt-list-tabs">${groups.map(([k, t]) => `<button type="button" data-action="listgroup:${k}" aria-pressed="${key === k}">${t}</button>`).join('')}</div>
        <div class="dt-progress-row"><span>${groups.find(x => x[0] === key)[1]}</span><span>${done} מתוך ${arr.length}</span></div>
        <div class="dt-progress" role="progressbar" aria-label="השלמת הרשימה" aria-valuenow="${done}" aria-valuemin="0" aria-valuemax="${arr.length}"><span style="width:${done / (arr.length || 1) * 100}%"></span></div>
        <div class="dt-page-content">${listRows(key)}</div>
        <form class="dt-inline-form" data-form="item" data-list="${key}"><input type="text" name="text" aria-label="פריט חדש" placeholder="להוסיף עוד משהו…" required maxlength="200"><button class="dt-button secondary" type="submit">הוספה</button></form>`,
       '', buying ? 'SHOPPING' : 'PACKING');
-  }
-  function recipePage(n, index) {
-    const r = recipes[index], amount = state.servings[index] || 2, mode = recipeMode[index] || 'ingredients';
-    const ingr = r.ingredients.map(([name, qty, unit], j) => `<label class="dt-ingredient-row"><input type="checkbox" data-ingredient="${index}:${j}" ${state.ingredientChecks[index + ':' + j] ? 'checked' : ''}><span>${name}</span><b>${Number((qty * amount / 2).toFixed(2))} ${unit}</b></label>`).join('');
-    const method = `<ol class="dt-method">${r.method.map(x => `<li>${x}</li>`).join('')}</ol><p class="dt-small">${r.tip}</p>`;
-    return wrap(n,
-      `<div class="dt-recipe-head">${eyebrow('THE CABIN COOKBOOK / ' + String(index + 1).padStart(2, '0'))}<h2>${r.title}</h2>
-         <div class="dt-recipe-meta"><span>${r.when} · ${r.time}</span><div class="dt-serving"><span>${amount} מנות</span><button type="button" data-action="serving:${index}:-2" aria-label="פחות מנות" ${amount === 2 ? 'disabled' : ''}>−</button><button type="button" data-action="serving:${index}:2" aria-label="יותר מנות" ${amount === 8 ? 'disabled' : ''}>+</button></div></div></div>
-       <div class="dt-recipe-tabs"><button type="button" data-action="recipeview:${index}:ingredients" aria-pressed="${mode === 'ingredients'}">מצרכים</button><button type="button" data-action="recipeview:${index}:method" aria-pressed="${mode === 'method'}">איך מכינים</button></div>
-       <div class="dt-page-content">${mode === 'ingredients' ? ingr : method}</div>
-       <div class="dt-recipe-foot">${button('מצרכים לקניות', 'recipebuy:' + index)}${button(index < 3 ? 'המתכון הבא' : 'לתוכן המתכונים', 'goto:' + (index < 3 ? n + 1 : 11), 'secondary')}</div>`,
-      '', 'RECIPE ' + (index + 1));
   }
   /* A map is an empty frame in the markup; mountMaps() brings it to life once the page is on screen.
      While a page turns in, the frame holds the last picture of that map so the sheet is never blank. */
@@ -266,140 +377,151 @@
     }
     return `<div class="dt-map ${cls}" data-map="${key}">${url ? `<img class="dt-map-still" src="${url}" alt="">` : ''}</div>`;
   }
-  const usIcon = '<svg class="dt-us-icon" viewBox="-17 -17 34 26" role="img" aria-label="אנחנו"><path d="M7 -7V-15" stroke="#33363f" stroke-width="1.2"/><path d="M7 -15L14.5 -12.8L7 -10.4Z" fill="#86484a"/><rect x="-15" y="-8" width="30" height="15" rx="5" fill="#3a4d66"/><path d="M-15 0V-3a5 5 0 0 1 5-5H10a5 5 0 0 1 5 5V0Z" fill="#fbf6e8"/><rect x="-15" y="1.4" width="30" height="1.6" fill="#86484a"/><rect x="-15" y="-8" width="30" height="15" rx="5" fill="none" stroke="#33363f" stroke-width="1.2"/><g fill="#8fa5b9" stroke="#33363f" stroke-width="1"><rect x="-12" y="-6.3" width="5.2" height="4.6" rx="1"/><rect x="-5.6" y="-6.3" width="5.2" height="4.6" rx="1"/><rect x="1" y="-6.3" width="5.2" height="4.6" rx="1"/><rect x="7.6" y="-6.3" width="5.2" height="4.6" rx="1"/></g><circle cx="-8.5" cy="7.2" r="3.6" fill="#33363f"/><circle cx="-8.5" cy="7.2" r="1.3" fill="#fbf6e8"/><circle cx="8.5" cy="7.2" r="3.6" fill="#33363f"/><circle cx="8.5" cy="7.2" r="1.3" fill="#fbf6e8"/></svg>';
   const icons = {
     up:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14l6-6 6 6"/></svg>',
     down:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10l6 6 6-6"/></svg>',
     edit:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l1-4L16 5l3 3L9 18z"/></svg>',
     locate:'<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/></svg>'
   };
-  const catIcon = {pharmacy:'+', grocery:'◌', fuel:'◆', breaks:'☕', food:'✻', outdoors:'✿', play:'★', sights:'✦', toilets:'WC', search:'⌕'};
-  const NEAR_CHOICES = [['pharmacy','בתי מרקחת'],['grocery','סופר ומכולת'],['fuel','דלק'],['breaks','קפה ומאפה'],['food','אוכל'],['outdoors','גני שעשועים ותצפיות'],['play','פעילות מקורה'],['sights','אטרקציות'],['toilets','שירותים']];
+  const dateText = iso => { try { return new Date(iso + 'T12:00:00').toLocaleDateString('he-IL', {weekday:'long', day:'numeric', month:'long'}); } catch { return iso; } };
+  const plural = (n, one, many) => n === 1 ? one : `${n} ${many}`;
 
-  function stopRow(s, i, selected) {
-    const here = i === state.stage;
-    const bits = [here ? 'אנחנו כאן' : i < state.stage ? 'כבר עברנו' : '', Geo.placed(s) ? '' : 'עוד לא סומנה במפה', s.note].filter(Boolean).map(esc).join(' · ');
-    return `<li class="dt-stop ${here ? 'active' : ''} ${selected === s.id ? 'selected' : ''} ${Geo.placed(s) ? '' : 'unplaced'}" data-stop="${s.id}">
-      <button type="button" class="dt-stop-main" data-action="stop:${s.id}"><span class="dt-route-n">${String(i + 1).padStart(2, '0')}</span><span class="dt-stop-text"><strong>${here ? usIcon : ''}${esc(s.name)}</strong><span class="dt-small">${bits}</span></span></button>
-      <span class="dt-stop-tools" ${selected === s.id ? '' : 'hidden'}>
-        <button type="button" data-action="stopedit:${s.id}" aria-label="עריכת התחנה: ${esc(s.name)}">${icons.edit}עריכה</button>
-        <button type="button" data-action="stopup:${s.id}" aria-label="להקדים: ${esc(s.name)}" ${i === 0 ? 'disabled' : ''}>${icons.up}הקדמה</button>
-        <button type="button" data-action="stopdown:${s.id}" aria-label="לדחות: ${esc(s.name)}" ${i === state.stops.length - 1 ? 'disabled' : ''}>${icons.down}דחייה</button>
+  /* ── the journey: its chapters ── */
+  function chapterCounts(id) {
+    return {photos:photos.filter(p => p.day === id).length, places:state.places.filter(p => p.chapter === id).length,
+      notes:state.notes.filter(x => x.day === id).length, dishes:state.dishes.filter(d => d.chapter === id).length};
+  }
+  const countText = c => [c.photos && plural(c.photos, 'תמונה אחת', 'תמונות'), c.places && plural(c.places, 'מקום אחד', 'מקומות'),
+    c.notes && plural(c.notes, 'רגע אחד', 'רגעים'), c.dishes && plural(c.dishes, 'מנה אחת', 'מנות')].filter(Boolean).join(' · ') || 'עוד ריק';
+  function journeyPage(n) {
+    const last = state.chapters.length - 1;
+    return wrap(n, eyebrow('THE JOURNEY, CHAPTER BY CHAPTER') +
+      `<h2>כל פרק<br>הוא חלק מהסיפור.</h2><p class="dt-lede">פרק הוא יום, מקום או חוויה. כל פרק נפתח באלבום במפה שלו, ואחריה התמונות, הרגעים והאוכל.</p>
+       <div class="dt-page-content"><ol class="dt-chapters">${state.chapters.map((c, i) => `<li class="dt-chapter-row" data-chapter="${esc(c.id)}">
+           <span class="dt-route-n">${String(i + 1).padStart(2, '0')}</span>
+           <span class="dt-chapter-text"><strong>${esc(c.title)}</strong>${c.sub ? `<span class="dt-chapter-sub">${esc(c.sub)}</span>` : ''}<span class="dt-small">${esc([c.date ? dateText(c.date) : '', countText(chapterCounts(c.id))].filter(Boolean).join(' · '))}</span></span>
+           <span class="dt-chapter-tools">
+             <button type="button" data-action="chapteredit:${esc(c.id)}" aria-label="עריכת הפרק ${esc(c.title)}">${icons.edit}<span>עריכה</span></button>
+             <button type="button" data-action="chaptermove:${esc(c.id)}:-1" aria-label="להקדים את הפרק ${esc(c.title)}" ${i ? '' : 'disabled'}>${icons.up}</button>
+             <button type="button" data-action="chaptermove:${esc(c.id)}:1" aria-label="לדחות את הפרק ${esc(c.title)}" ${i < last ? '' : 'disabled'}>${icons.down}</button>
+             <button type="button" data-action="chapteralbum:${esc(c.id)}">לאלבום</button>
+           </span></li>`).join('')}</ol>
+         <div class="dt-controls">${button('פרק חדש', 'chapternew', 'accent')}${button('המקומות במפה', 'goto:' + P.places, 'secondary')}</div>
+         <p class="dt-small">${state.auto.chapters === 'date' ? 'תמונה עם תאריך צילום נכנסת לבד לפרק של אותו יום, ויום שאין לו עדיין פרק פותח פרק חדש.' : 'תמונות נכנסות לפרק שבוחרים כשמוסיפים אותן.'} משנים את זה בעמוד ״איך האלבום מסתדר״.</p></div>`, '', 'THE JOURNEY');
+  }
+
+  /* ── places: where we were, on a map (no navigation) ── */
+  function placeRow(p, i, sel) {
+    const placed = Geo.placed(p);
+    return `<li class="dt-stop ${sel === p.id ? 'selected' : ''} ${placed ? '' : 'unplaced'}" data-stop="${p.id}">
+      <button type="button" class="dt-stop-main" data-action="place:${p.id}"><span class="dt-route-n">${String(i + 1).padStart(2, '0')}</span><span class="dt-stop-text"><strong>${esc(p.name)}</strong><span class="dt-small">${[chapterTitle(p.chapter), placed ? '' : 'עוד לא סומן במפה', p.note].filter(Boolean).map(esc).join(' · ')}</span></span></button>
+      <span class="dt-stop-tools" ${sel === p.id ? '' : 'hidden'}>
+        <button type="button" data-action="placeedit:${p.id}" aria-label="עריכת המקום ${esc(p.name)}">${icons.edit}עריכה</button>
+        <button type="button" data-action="placeput:${p.id}">${placed ? 'הזזה במפה' : 'סימון במפה'}</button>
       </span>
-      <div class="dt-leg" data-leg="${s.id}">${legText(s.id)}</div>
     </li>`;
   }
   function searchBlock() {
     const r = search;
-    return `<form class="dt-inline-form dt-search" data-form="search" role="search"><input type="search" name="text" value="${esc(r.q)}" placeholder="חיפוש יעד: עיר, מקום או כתובת" aria-label="חיפוש יעד להוספה למסלול" maxlength="150" required data-search-input><button class="dt-button secondary" type="submit" ${r.status === 'busy' ? 'disabled' : ''}>חיפוש</button></form>
+    return `<form class="dt-inline-form dt-search" data-form="search" role="search"><input type="search" name="text" value="${esc(r.q)}" placeholder="חיפוש מקום: עיר, מסעדה או כתובת" aria-label="חיפוש מקום לשמירה" maxlength="150" required data-search-input><button class="dt-button secondary" type="submit" ${r.status === 'busy' ? 'disabled' : ''}>חיפוש</button></form>
       ${r.status === 'busy' ? '<p class="dt-small" role="status">מחפשים…</p>' : ''}
       ${r.status === 'error' ? '<p class="dt-small dt-warn">לא הצלחנו להתחבר לשירות החיפוש. אפשר לסמן את המקום ישירות במפה.</p>' : ''}
       ${r.status === 'done' && !r.results.length ? '<p class="dt-small">לא נמצאו תוצאות. נסו שם אחר, או סמנו את המקום במפה.</p>' : ''}
-      ${r.results.map((x, i) => `<div class="dt-result ${selectedId === 'r' + i ? 'selected' : ''}" data-result="r${i}"><div class="dt-result-text"><strong>${esc(x.name)}</strong><div class="dt-small">${esc(x.detail.slice(0, 100))}</div></div><div class="dt-result-tools"><button type="button" data-action="resultshow:${i}">במפה</button><button type="button" data-action="resultadd:${i}">הוספה</button></div></div>`).join('')}`;
+      ${r.results.map((x, i) => `<div class="dt-result ${selectedId === 'r' + i ? 'selected' : ''}" data-result="r${i}"><div class="dt-result-text"><strong>${esc(x.name)}</strong><div class="dt-small">${esc(x.detail.slice(0, 100))}</div></div><div class="dt-result-tools"><button type="button" data-action="resultshow:${i}">במפה</button><button type="button" data-action="resultadd:${i}">שמירה</button></div></div>`).join('')}`;
   }
-  function routePage(n) {
-    return wrap(n, `<div class="dt-route-head">${eyebrow('FROM HOME TO SOMEWHERE GOOD')}<h2>כל עצירה<br>היא חלק מהסיפור.</h2></div>
-       ${mapSlot('route', 'dt-map-route')}
-       <div class="dt-page-content"><p class="dt-route-summary" data-route-summary>${routeSummaryHTML()}</p><div class="dt-live-slot" data-live-status>${liveHTML()}</div><p class="dt-small dt-hint">נגעו בתחנה כדי לערוך אותה, להזיז או להסיר. בתחנה שנבחרה אפשר גם לגרור את הסימון במפה.</p><ol class="dt-stops">${state.stops.map((s, i) => stopRow(s, i, selectedId)).join('')}</ol>
-         <div class="dt-addstop"><h3>להוסיף יעד</h3>${searchBlock()}
-           <div class="dt-controls"><button type="button" class="dt-button secondary" data-action="addplace">סימון במפה</button></div>
-           <p class="dt-small">שירותי המפה, המסלול והחיפוש הם של OpenStreetMap. משהו לא עובד? <button type="button" class="dt-link" data-action="syscheck">בדיקת מערכת</button></p></div></div>
-       <div class="dt-controls">${button(state.stage === state.stops.length - 1 ? 'חזרה לתחילת המסלול' : 'הגענו לתחנה הבאה', 'advance')}${button('מה יש לידנו', 'goto:5', 'secondary')}</div>`, 'dt-route-page', 'THE ROUTE');
+  function placesPage(n) {
+    const list = orderedPlaces();
+    return wrap(n, `<div class="dt-route-head">${eyebrow('WHERE WE WERE')}<h2>המקומות<br>שלנו.</h2></div>
+       ${mapSlot('places', 'dt-map-route')}
+       <div class="dt-page-content"><div class="dt-here" data-here>${hereHTML()}</div>
+         ${list.length ? `<p class="dt-small dt-hint">נגעו במקום כדי לערוך אותו או להזיז אותו במפה. המקומות של כל פרק מצוירים במפה שפותחת אותו באלבום.</p><ol class="dt-stops">${list.map((p, i) => placeRow(p, i, selectedId)).join('')}</ol>`
+           : '<p class="dt-small">עוד לא שמרנו מקומות. חפשו מקום, סמנו אותו במפה, או שמרו את המקום שבו אתם עכשיו.</p>'}
+         <div class="dt-addstop"><h3>להוסיף מקום</h3><label class="dt-field"><span>מקומות חדשים נכנסים לפרק</span>${selectChapter(validChapter(state.albumDay), 'data-upload-day aria-label="הפרק של המקומות החדשים"')}</label>${searchBlock()}
+           <div class="dt-controls">${button('סימון במפה', 'addplace', 'secondary')}</div>
+           <p class="dt-small">המפה והחיפוש של OpenStreetMap. משהו לא עובד? <button type="button" class="dt-link" data-action="syscheck">בדיקת מערכת</button></p></div></div>`, 'dt-route-page', 'OUR PLACES');
   }
 
-  /* What the "we are here" card says: the stop we are at, what comes next, and what the lists still hold. */
-  function adviceCard() {
-    const cur = state.stops[state.stage], next = state.stops[state.stage + 1];
-    const missing = k => state.lists[k].filter(x => !x.done);
-    const lines = [];
-    let title = state.stage === 0 ? 'לפני שהדרך מתחילה.' : state.stage === state.stops.length - 1 ? 'הגענו. אפשר להאט.' : 'ממשיכים בנחת.';
-    lines.push(`<b>אנחנו:</b> ${usIcon} ${esc(cur.name)}`);
-    if (next) {
-      const leg = legFor(state.stage);
-      lines.push(`<b>הבאה:</b> ${esc(next.name)}${leg ? ` · ${leg}` : ''}`);
-    } else lines.push('המסלול הסתיים. פותחים מתכון, מוזגים משהו חם ושומרים רגע אחד מהיום.');
-    if (state.prefs.pharmacy && missing('pharmacy').length) lines.push('עדיין חסר מבית המרקחת: ' + esc(missing('pharmacy').map(x => x.text).join(', ')) + '.');
-    if (state.prefs.grocery && missing('grocery').length) lines.push(`ברשימת הסופר נשארו ${missing('grocery').length} פריטים.`);
-    return `<div class="dt-alert-card"><strong>${title}</strong>${lines.map(l => `<p>${l}</p>`).join('')}</div>`;
-  }
-  const sourceText = src => src === 'nominatim' ? 'מתוך OpenStreetMap (בחיפוש החלופי)' : 'מתוך OpenStreetMap';
-  function suggestBlock() {
-    const sg = suggest, cats = wantedCats();
-    const stale = sg.status === 'done' && sg.sig !== suggestSig();
-    let body = '';
-    if (sg.status === 'busy') body = `<p class="dt-small dt-busy" role="status" data-suggest-status>${esc(sg.step || 'מחפשים…')}</p>`;
-    else if (sg.status === 'error') body = `<p class="dt-small dt-warn">${sg.error === 'nolocation' ? 'לא הצלחנו לדעת איפה אנחנו, ואין תחנה מסומנת להתחיל ממנה. אפשר לאשר מיקום או לסמן תחנה במפה.' : 'לא הצלחנו להתחבר לשירותי המקומות כרגע, גם לא לשרתים החלופיים. אפשר לנסות שוב בעוד רגע.'}</p>`;
-    else if (sg.status === 'done') {
-      const o = sg.origin;
-      const from = sg.mode === 'now' && o ? `<p class="dt-small dt-near-from">לפי ${esc(o.label)}${o.accuracy ? ` (דיוק ${Geo.km(o.accuracy)})` : ''}${o.fallback ? ' · המיקום שלנו לא היה זמין' : ''} · ${sourceText(sg.source)}${sg.cached ? ` · <b>תוצאות שמורות מלפני ${Geo.minutes((Date.now() - sg.at) / 1000)}</b>, כי אין חיבור כרגע` : ''}</p>`
-        : `<p class="dt-small dt-near-from">לאורך המסלול שעוד לפנינו · ${sourceText(sg.source)}</p>`;
-      body = from + (stale ? '<p class="dt-small dt-warn">הבחירות השתנו מאז החיפוש. לחצו שוב על החיפוש כדי לרענן.</p>' : '') +
-        (sg.items.length ? cats.map(c => {
-          const list = sg.items.filter(x => x.cat === c);
-          return list.length ? `<h3>${Geo.CATEGORIES[c].label}</h3>${list.map(suggestCard).join('')}` : '';
-        }).join('') : `<p class="dt-small">לא נמצאו מקומות מתאימים${sg.mode === 'now' ? ' בטווח הזה. אפשר להגדיל את המרחק או לבחור עוד סוגים.' : ' בטווח הזה. אפשר להגדיל את הסטייה או לבחור עוד סוגים.'}</p>`) +
-        '<p class="dt-small">המקומות ושעות הפתיחה באים ממפת OpenStreetMap הפתוחה ועלולים להיות לא מעודכנים. שווה להתקשר לפני שמגיעים.</p>';
-    }
-    return `<div class="dt-controls dt-near-actions"><button type="button" class="dt-button" data-action="nearnow" ${sg.status === 'busy' || !cats.length ? 'disabled' : ''}>מה יש לידנו עכשיו</button><button type="button" class="dt-button secondary" data-action="suggest" ${sg.status === 'busy' || !cats.length ? 'disabled' : ''}>לאורך המסלול</button></div>${body}`;
-  }
-  function suggestCard(x) {
-    const now = suggest.mode === 'now', open = x.hours ? Geo.openNow(x.hours) : null, links = Geo.navLinks(x.lat, x.lon);
-    const where = now ? `${Geo.km(x.off)} ${suggest.origin && suggest.origin.fallback ? 'מהתחנה' : 'מאיתנו'}` : `${x.along < 500 ? 'כבר כאן, בתחילת הקטע' : 'בעוד ' + Geo.km(x.along) + ' בדרך'} · ${Geo.km(x.off)} מהמסלול (כ־${Math.max(1, Math.ceil(2 * x.off / 11.1 / 60))} דק׳ סטייה)`;
-    const badge = open === true ? '<span class="dt-open yes">פתוח עכשיו</span>' : open === false ? '<span class="dt-open no">סגור עכשיו</span>' : '';
-    const more = [x.address, x.hours ? 'שעות: ' + x.hours : ''].filter(Boolean).map(esc).join(' · ');
-    const phone = x.phone ? x.phone.replace(/[^\d+]/g, '') : '';
-    return `<article class="dt-suggest ${selectedId === x.id ? 'selected' : ''} ${x.added ? 'added' : ''}" data-suggest="${esc(x.id)}">
-      <span class="dt-suggest-icon" data-cat="${x.cat}" aria-hidden="true">${catIcon[x.cat] || '•'}</span>
-      <div class="dt-suggest-text"><strong>${esc(x.name)}</strong>${badge}<div class="dt-small">${[x.kind && x.kind !== x.name ? x.kind : '', where].filter(Boolean).map(esc).join(' · ')}</div>${more ? `<div class="dt-small dt-suggest-more">${more}</div>` : ''}</div>
-      <div class="dt-result-tools">
-        <a class="dt-navlink" href="${links.waze}" target="_blank" rel="noopener" data-nav="${links.wazeApp}" aria-label="ניווט עם Waze אל ${esc(x.name)}">Waze</a><a class="dt-navlink" href="${links.google}" target="_blank" rel="noopener" data-nav="${links.googleApp}" aria-label="ניווט במפות Google אל ${esc(x.name)}">מפות</a>${phone ? `<a class="dt-navlink" href="tel:${esc(phone)}" aria-label="חיוג אל ${esc(x.name)}">חיוג</a>` : ''}
-        <button type="button" data-action="suggestshow:${esc(x.id)}">במפה</button><button type="button" data-action="suggestadd:${esc(x.id)}" ${x.added ? 'disabled' : ''}>${x.added ? 'נוסף ✓' : 'לתחנה'}</button>
-      </div>
-    </article>`;
-  }
-  function alertsPage(n) {
-    return wrap(n, `<div class="dt-route-head">${eyebrow('GOOD TIMING / LITTLE DETOURS')}<h2>כשזה מתאים<br>לדרך שלנו.</h2></div>
-       ${mapSlot('suggest', 'dt-map-suggest')}
-       <div class="dt-page-content">${adviceCard()}
-         <div class="dt-live-slot" data-live-status>${liveHTML()}</div>
-         <h3>מה מחפשים?</h3><div class="dt-chips-grid">${NEAR_CHOICES.map(([k, l]) => `<label class="dt-preference dt-chip"><input type="checkbox" data-pref="${k}" ${state.prefs[k] ? 'checked' : ''}>${l}</label>`).join('')}</div>
-         <label class="dt-field"><span>כמה רחוק מאיתנו · <b>${state.radius} ק״מ</b></span><input type="range" min="1" max="25" step="1" value="${state.radius}" data-radius aria-label="מרחק החיפוש בקילומטרים"></label>
-         <label class="dt-field"><span>סטייה מהמסלול · <b>${state.detour} דקות</b></span><input type="range" min="5" max="30" step="5" value="${state.detour}" data-detour aria-label="סטייה רצויה מהמסלול בדקות"></label>
-         <div data-suggest-block>${suggestBlock()}</div>
-         ${button('לרשימת הקניות', 'goto:3', 'secondary')}</div>`, 'dt-route-page', 'ON THE WAY');
-  }
+  /* ── moments: words, quotes and stories ── */
+  const quoteText = note => note.type === 'ציטוט' ? `״${note.text}״` : note.text;
+  const noteCard = note => `<article class="dt-note ${note.type === 'ציטוט' ? 'dt-quote' : ''}"><span class="dt-small">${esc(note.type)}${note.who ? ' · ' + esc(note.who) : ''}</span><p>${esc(quoteText(note))}</p><button type="button" class="dt-link" data-action="deletenote:${note.id}">מחיקת הפתק</button></article>`;
   function notesPage(n) {
     return wrap(n, eyebrow('THE LITTLE THINGS') +
-      `<h2>רק רגע.<br>כדאי לזכור אותו.</h2><p class="dt-lede">משפט של רות, משהו שראינו, או סתם תחושה של חופשה.</p>
+      `<h2>רק רגע.<br>כדאי לזכור אותו.</h2><p class="dt-lede">משפט שמישהו אמר, סיפור מהדרך, או סתם תחושה של חופשה.</p>
        <div class="dt-page-content"><form data-form="note" id="dt-note-form">
-         <label class="dt-field"><span>מתי זה היה?</span>${selectDays(state.draft.day, 'name="day"')}</label>
-         <label class="dt-field"><span>איזה מין רגע?</span><select name="type">${['רגע קטן','משפט של רות','משהו מצחיק','לזכור'].map(t => `<option ${state.draft.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+         <label class="dt-field"><span>באיזה פרק?</span>${selectChapter(validChapter(state.draft.day), 'name="day"')}</label>
+         <label class="dt-field"><span>איזה מין רגע?</span><select name="type">${NOTE_TYPES.map(t => `<option ${state.draft.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+         <label class="dt-field"><span>מי אמר? (לציטוט)</span><input type="text" name="who" value="${esc(state.draft.who)}" maxlength="60" placeholder="למשל: רות, בת שלוש"></label>
          <label class="dt-field"><span>הסיפור שלנו</span><textarea name="text" maxlength="8000" required placeholder="רגע קטן מהיום…">${esc(state.draft.text)}</textarea></label>
          <div class="dt-controls"><button class="dt-button accent" type="submit">שמירה ביומן ובאלבום</button></div></form>
-         <p class="dt-small">גם טיוטה נשמרת כשעוברים לפרק אחר.</p><p class="dt-hand-note">לא צריך שיקרה משהו גדול<br>כדי שיהיה מה לזכור.</p></div>`, '', 'FIELD NOTES');
+         <p class="dt-small">כל רגע נכנס גם לעמוד של הפרק באלבום. טיוטה נשמרת גם כשעוברים דף.</p><p class="dt-hand-note">לא צריך שיקרה משהו גדול<br>כדי שיהיה מה לזכור.</p></div>`, '', 'FIELD NOTES');
   }
   function notesListPage(n) {
+    const groups = state.chapters.map(c => [c, state.notes.filter(x => x.day === c.id)]).filter(([, list]) => list.length);
     return wrap(n, eyebrow('COLLECTED MOMENTS') +
       `<h2>מהדרך,<br>במילים שלנו.</h2><p class="dt-small">${state.notes.length === 1 ? 'רגע אחד ביומן' : state.notes.length + ' רגעים ביומן'}</p>
-       <div class="dt-page-content">${state.notes.length ? state.notes.slice().reverse().map(note => `<article class="dt-note"><span class="dt-small">${esc(note.day)} · ${esc(note.type)}</span><p>${esc(note.text)}</p><button type="button" class="dt-link" data-action="deletenote:${note.id}">מחיקת הפתק</button></article>`).join('') : `<div class="dt-empty"><span class="dt-empty-mark">“</span>עוד לא כתבנו כאן.<br>העמוד מחכה למילים שלכם.</div>`}</div>
-       <div class="dt-controls">${button('כתיבת רגע', 'goto:12', 'secondary')}${button('לראות באלבום', 'goto:17', 'secondary')}</div>`, '', 'OUR WORDS');
+       <div class="dt-page-content">${groups.length ? groups.map(([c, list]) => `<h3 class="dt-group-head">${esc(c.title)}</h3>${list.slice().reverse().map(noteCard).join('')}`).join('')
+         : `<div class="dt-empty"><span class="dt-empty-mark">“</span>עוד לא כתבנו כאן.<br>העמוד מחכה למילים שלכם.</div>`}</div>
+       <div class="dt-controls">${button('כתיבת רגע', 'goto:' + P.write, 'secondary')}${button('לראות באלבום', 'goto:' + P.album, 'secondary')}</div>`, '', 'OUR WORDS');
   }
+
+  /* ── the food we ate ── */
+  const dishById = id => state.dishes.find(d => d.id === id) || null;
+  const currentDish = () => dishById(state.dishAt) || state.dishes[0] || null;
+  function dishPicture(d) {
+    if (!d || !d.img) return null;
+    if (d.img.kind === 'art') return {url:assets[d.img.ref] || assets.kitchen, alt:'איור של ' + d.name};
+    if (d.img.kind === 'book') { const p = photos.find(x => x.id === d.img.ref); return p ? {url:p.url, alt:'תמונה של ' + d.name, w:p.w, h:p.h} : null; }
+    const m = media.get(d.img.ref);
+    return m ? {url:m.url, alt:(d.img.kind === 'gen' ? 'ציור של ' : 'תמונה של ') + d.name, w:m.w, h:m.h} : null;
+  }
+  const dishImg = (d, cls = '') => { const pic = dishPicture(d); return pic ? `<img class="${cls}" src="${pic.url}" alt="${esc(pic.alt)}">` : ''; };
+  function foodPage(n) {
+    return wrap(n, eyebrow('WHAT WE ATE ON THE WAY') +
+      `<h2>מה אכלנו<br>בדרך.</h2><p class="dt-lede">כל מנה שאהבנו, עם תמונה או ציור, ומתכון כדי להכין אותה שוב בבית.</p>
+       <div class="dt-page-content">${state.dishes.length ? `<div class="dt-dish-grid">${state.dishes.map(d => `<button type="button" class="dt-dish-card" data-action="dish:${d.id}"><span class="dt-dish-pic">${dishImg(d) || '<span class="dt-dish-empty">אין תמונה</span>'}</span><strong>${esc(d.name)}</strong><span class="dt-small">${esc([chapterTitle(d.chapter), d.where].filter(Boolean).join(' · '))}</span></button>`).join('')}</div>`
+         : `<div class="dt-empty"><span class="dt-empty-mark">~</span>עוד לא רשמנו מנה.<br>מה הכי טעים היה בדרך?</div>`}
+         <form class="dt-inline-form dt-dish-new" data-form="dish"><input type="text" name="text" required maxlength="120" placeholder="מה אכלנו? למשל: שקשוקה בשוק" aria-label="שם המנה החדשה"><button class="dt-button accent" type="submit">מנה חדשה</button></form></div>`, '', 'THE FOOD');
+  }
+  function recipeHTML(r) {
+    return `${r.ingredients.length ? `<ul class="dt-ingredients">${r.ingredients.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${r.steps.length ? `<ol class="dt-method">${r.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>` : ''}
+      ${r.note ? `<p class="dt-small">${esc(r.note)}</p>` : ''}
+      ${r.source ? `<p class="dt-small dt-source">מקור: ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.source)}</a>` : esc(r.source)}${r.lang && r.lang !== 'he' ? ' · באנגלית' : ''}</p>` : ''}`;
+  }
+  function dishPage(n) {
+    const d = currentDish();
+    if (!d) return wrap(n, eyebrow('A DISH TO REMEMBER') + `<h2>עוד לא<br>רשמנו מנה.</h2><p class="dt-lede">בעמוד הקודם מוסיפים מנה: מה אכלנו ואיפה.</p><div class="dt-controls">${button('להוספת מנה', 'goto:' + P.food, 'accent')}</div>`, '', 'A DISH');
+    const i = state.dishes.indexOf(d), r = d.recipe, has = r && (r.ingredients.length || r.steps.length);
+    return wrap(n, `<div class="dt-dish-head">${eyebrow('A DISH TO REMEMBER · ' + String(i + 1).padStart(2, '0'))}<h2>${esc(d.name)}</h2>
+         <p class="dt-small">${esc([chapterTitle(d.chapter), d.where, d.note].filter(Boolean).join(' · '))} <button type="button" class="dt-link" data-action="dishedit:${d.id}">עריכה</button></p></div>
+       <div class="dt-page-content">
+         <div class="dt-dish-photo" data-dish-photo>${dishImg(d) || '<p class="dt-small">אין עדיין תמונה למנה.</p>'}</div>
+         <div class="dt-controls dt-dish-pics">${button(d.img ? 'החלפת התמונה' : 'תמונה של המנה', 'dishphoto:' + d.id, 'secondary')}${Food ? button('ציור של המנה', 'dishdraw:' + d.id, 'secondary') : ''}</div>
+         <h3>המתכון</h3><div data-recipe>${has ? recipeHTML(r) : `<p class="dt-small">עוד אין מתכון. ${Food ? 'אפשר למצוא אחד ברשת, או לכתוב אותו בעצמכם.' : 'אפשר לכתוב אותו כאן, כמו שהכנו או כמו שסיפרו לנו.'}</p>`}</div>
+         <div class="dt-controls">${Food ? button(has ? 'מתכון אחר מהרשת' : 'למצוא מתכון ברשת', 'dishfind:' + d.id, has ? 'secondary' : 'accent') : ''}${button(has ? 'עריכת המתכון' : 'לכתוב מתכון', 'dishrecipe:' + d.id, Food || has ? 'secondary' : 'accent')}</div>
+       </div>
+       <div class="dt-controls dt-dish-nav">${state.dishes.length > 1 ? button('המנה הקודמת', 'dishstep:-1', 'secondary') + button('המנה הבאה', 'dishstep:1', 'secondary') : ''}${button('כל המנות', 'goto:' + P.food, 'secondary')}</div>`, 'dt-dish-page', 'A DISH');
+  }
+
+  /* ── photos ── */
   function uploadPage(n) {
+    const day = validChapter(state.albumDay);
     return wrap(n, eyebrow('BRING YOUR OWN MEMORIES') +
-      `<h2>התמונות שלכם.<br>הספר שלכם.</h2><p class="dt-lede">הוסיפו תמונות מהטלפון, והן ייכנסו לפרק המתאים באלבום.</p>
-       <div class="dt-page-content"><label class="dt-field"><span>מאיזה יום התמונות?</span>${selectDays(state.albumDay, 'id="dt-upload-day" data-upload-day')}</label>
-         ${photoButtons(state.albumDay, 'page')}
+      `<h2>התמונות שלכם.<br>הספר שלכם.</h2><p class="dt-lede">הוסיפו תמונות מהטלפון, והן ייכנסו לפרק המתאים באלבום ויסתדרו בעמודים.</p>
+       <div class="dt-page-content"><label class="dt-field"><span>לאיזה פרק?</span>${selectChapter(day, 'id="dt-upload-day" data-upload-day')}</label>
+         ${photoButtons(day, 'page')}
          <p class="dt-small dt-photo-status" role="status" data-photo-status></p>
          <p class="dt-small">${nativePhotos() ? 'התמונות נשמרות באפליקציה בטלפון הזה, מוקטנות ובלי פרטי המיקום שהמצלמה מוסיפה. התמונות המקוריות נשארות בגלריה.' : 'התמונות נשמרות בדפדפן הזה, מוקטנות ובלי פרטי המיקום שהמצלמה מוסיפה. התמונות המקוריות נשארות בגלריה.'}</p>
-         <div class="dt-controls">${button('לכל התמונות', 'goto:15', 'secondary')}</div><div class="dt-line"></div>
+         <div class="dt-controls">${button('לכל התמונות', 'goto:' + P.photos, 'secondary')}</div><div class="dt-line"></div>
          <span class="dt-eyebrow">EVERY FRAME, A LITTLE STORY</span><p class="dt-hand-note">גם התמונה הלא מושלמת<br>יכולה להיות האהובה ביותר.</p></div>`, '', 'PHOTO INBOX');
   }
   function galleryPage(n) {
+    const groups = state.chapters.map(c => [c, photos.filter(p => p.day === c.id)]).filter(([, list]) => list.length);
     return wrap(n, eyebrow('THE CONTACT SHEET') +
-      `<h2>מה שראינו<br>בדרך.</h2><p class="dt-small">${photos.length === 1 ? 'תמונה אחת שנבחרה מהמכשיר' : photos.length + ' תמונות שנבחרו מהמכשיר'}</p>
-       <div class="dt-page-content"><div class="dt-photo-grid">${photos.map(p => `<figure><button type="button" data-action="zoom:${p.id}" aria-label="הגדלת תמונה מיום ${esc(p.day)}"><img src="${p.url}" alt="תמונה שלכם מיום ${esc(p.day)}"></button><figcaption><span>${esc(p.day)}${p.persisted === false ? ' · זמנית' : ' · נשמרה'}</span><button type="button" data-action="deletephoto:${p.id}">הסרת התמונה</button></figcaption></figure>`).join('')}</div>
+      `<h2>מה שראינו<br>בדרך.</h2><p class="dt-small">${photos.length === 1 ? 'תמונה אחת בספר' : photos.length + ' תמונות בספר'}</p>
+       <div class="dt-page-content">${groups.map(([c, list]) => `<h3 class="dt-group-head">${esc(c.title)}</h3><div class="dt-photo-grid">${list.map(p => `<figure><button type="button" data-action="zoom:${p.id}" aria-label="הגדלת תמונה מ${esc(c.title)}"><img src="${p.url}" alt="תמונה שלכם מ${esc(c.title)}"></button><figcaption><span>${p.persisted === false ? 'זמנית' : 'נשמרה'}</span><button type="button" data-action="deletephoto:${p.id}">הסרת התמונה</button></figcaption></figure>`).join('')}</div>`).join('')}
          ${photos.length ? '' : `<div class="dt-empty"><span class="dt-empty-mark">02</span>כאן יופיעו התמונות שתבחרו.<br>האיורים בספר הם חלק מהעיצוב; הזיכרונות יהיו שלכם.</div>`}</div>
-       <div class="dt-controls">${button('הוספת תמונות', 'goto:14', 'secondary')}${button('לאלבום', 'goto:17')}</div>`, '', 'PHOTOGRAPHS');
+       <div class="dt-controls">${button('הוספת תמונות', 'goto:' + P.addPhotos, 'secondary')}${button('לאלבום', 'goto:' + P.album)}</div>`, '', 'PHOTOGRAPHS');
   }
   /* ───────────── The album: a board you arrange ───────────── */
   const listNames = {pack:'אריזה', morning:'בבוקר', grocery:'סופר', pharmacy:'סופר־פארם'};
@@ -408,7 +530,7 @@
   const Layout = window.DaytrippingLayout;
   const STYLE_NAMES = {collage:'קולאז׳', grid:'פסיפס', hero:'תמונה מובילה', free:'חופשי', mix:'מתחלף'};
   const STYLE_HINTS = {collage:'פולארואידים מוטים קצת, חלקם עם סלוטייפ', grid:'שורות מסודרות, כל תמונה בצורה שלה', hero:'תמונה אחת גדולה, והשאר קטנות לידה', free:'אתם מסדרים ביד, והעמוד לא זז מעצמו'};
-  const dayBoard = day => state.board[day] || (state.board[day] = freshDay([]));
+  const dayBoard = day => state.board[day] || (state.board[day] = {pages:[newPage(styleFor(state.auto.plan, 0))], seen:[], per:state.auto.per, plan:state.auto.plan});
   const pageIndex = day => clamp(Number(state.albumAt[day]) || 0, 0, dayBoard(day).pages.length - 1);
   const curPage = day => dayBoard(day).pages[pageIndex(day)];
   const showPage = (day, i) => { state.albumAt[day] = clamp(i, 0, dayBoard(day).pages.length - 1); };
@@ -537,8 +659,8 @@
     const notesTo = curPage(day);
     let noted = false;
     state.notes.filter(n => n.day === day && !b.seen.includes('n:' + n.id)).forEach((n, k) => {
-      b.seen.push('n:' + n.id);
-      addItem(day, {kind:'note', ref:n.id, r:k % 2 ? 2 : -2}, notesTo); changed = noted = true;
+      b.seen.push('n:' + n.id); changed = true;
+      if (state.auto.moments) { addItem(day, {kind:'note', ref:n.id, r:k % 2 ? 2 : -2}, notesTo); noted = true; }
     });
     if (noted && photosReady) reflow(notesTo);
     if (changed) save();
@@ -593,15 +715,15 @@
     : `<img src="${s.src}" alt="${full ? esc(s.alt) : ''}" draggable="false">`;
   function itemLabel(day, it) {
     if (it.kind === 'sticker') return 'מדבקה: ' + (stickerById[it.ref]?.label || '');
-    if (it.kind === 'photo') return 'תמונה מיום ' + day;
+    if (it.kind === 'photo') return 'תמונה · ' + chapterTitle(day);
     if (it.kind === 'note') return 'פתק מהיומן';
     if (it.kind === 'text') return 'טקסט: ' + String(it.text || '').slice(0, 24);
     return 'רשימה: ' + (listNames[it.ref] || '');
   }
   function itemInner(day, it) {
     if (it.kind === 'sticker') { const s = stickerById[it.ref]; return s ? stickerEl(s) : ''; }
-    if (it.kind === 'photo') { const p = photos.find(x => x.id === it.ref); return p ? `<div class="dt-pol"><img src="${p.url}" alt="" draggable="false"><span>${esc(day)}</span></div>` : ''; }
-    if (it.kind === 'note') { const n = state.notes.find(x => x.id === it.ref); return n ? `<div class="dt-txt dt-txt-note"><small>${esc(n.type)}</small><p>${esc(n.text)}</p></div>` : ''; }
+    if (it.kind === 'photo') { const p = photos.find(x => x.id === it.ref); return p ? `<div class="dt-pol"><img src="${p.url}" alt="" draggable="false"><span>${esc(captionOf(day))}</span></div>` : ''; }
+    if (it.kind === 'note') { const n = state.notes.find(x => x.id === it.ref); return n ? `<div class="dt-txt dt-txt-note"><small>${esc(n.type)}${n.who ? ' · ' + esc(n.who) : ''}</small><p>${esc(quoteText(n))}</p></div>` : ''; }
     if (it.kind === 'text') return `<div class="dt-txt dt-txt-${textStyles[it.style] ? it.style : 'note'}"><p>${esc(String(it.text || '').slice(0, 600))}</p></div>`;
     const arr = state.lists[it.ref] || [], rows = arr.filter(x => (it.ids || []).includes(x.id));
     return `<div class="dt-listcard"><b>${esc(listNames[it.ref] || 'רשימה')}</b><ul>${rows.map(x => `<li class="${x.done ? 'done' : ''}">${esc(x.text)}</li>`).join('') || '<li>אין פריטים</li>'}</ul></div>`;
@@ -624,7 +746,7 @@
     const hint = pg.touched && pg.style !== 'free' ? 'הזזתם כאן תמונות ביד, אז העמוד לא מסתדר מעצמו. ״לסדר מחדש״ מחזיר את העיצוב.'
       : 'גוררים כדי להזיז. נגיעה בפריט פותחת גודל, סיבוב והעברה לעמוד אחר.';
     const i = pageIndex(day), count = b.pages.length;
-    return `<div class="dt-pager" role="group" aria-label="העמודים של יום ${esc(day)}">
+    return `<div class="dt-pager" role="group" aria-label="העמודים של הפרק ${esc(chapterTitle(day))}">
         <button type="button" class="dt-pager-turn" data-action="apage:prev" aria-label="העמוד הקודם"${i ? '' : ' disabled'}>${PAGER_ARROW.prev}</button>
         <span class="dt-pager-now">עמוד <b>${i + 1}</b> מתוך ${count}<small data-pager-look>${pagerLook(pg)}</small></span>
         <button type="button" class="dt-pager-turn" data-action="apage:next" aria-label="העמוד הבא"${i < count - 1 ? '' : ' disabled'}>${PAGER_ARROW.next}</button>
@@ -647,13 +769,14 @@
     const b = dayBoard(day), i = pageIndex(day), pg = b.pages[i], count = b.pages.length;
     const items = pg.items.slice().sort((p, q) => p.z - q.z);
     const empty = i ? 'עמוד ריק.<br>העבירו אליו תמונות מ״כל העמודים״,<br>או הוסיפו משהו חדש.' : 'העמוד ריק.<br>הוסיפו מדבקה, טקסט, רשימה או תמונה.';
-    return wrap(n, eyebrow('THE FAMILY SCRAPBOOK') +
-      `<h2>${day === 'שישי' ? 'בדרך צפונה.' : day === 'שבת' ? 'חום בבקתה.' : 'עוד קצת יחד.'}</h2>
-       <div class="dt-controls dt-board-bar">${selectDays(day, 'data-album-day aria-label="יום באלבום"')}${button('הוספה לעמוד', 'boardadd', 'accent')}</div>
+    const ch = chapterById(day), at = state.chapters.indexOf(ch);
+    return wrap(n, eyebrow('CHAPTER ' + String(at + 1).padStart(2, '0') + ' · THE FAMILY SCRAPBOOK') +
+      `<h2>${esc(ch.sub || ch.title)}</h2>
+       <div class="dt-controls dt-board-bar">${selectChapter(day, 'data-album-day aria-label="פרק באלבום"')}${button('הוספה לעמוד', 'boardadd', 'accent')}</div>
        <div class="dt-page-content dt-board-content"><div class="dt-board-layout">
-         <div class="dt-board" data-board="${esc(day)}" data-bpage="${pg.id}" role="group" aria-label="עמוד ${i + 1} מתוך ${count} באלבום של יום ${esc(day)}. אפשר לגרור כל פריט כדי לסדר את העמוד.">${items.map(it => itemHTML(day, it)).join('')}${items.length ? '' : `<p class="dt-board-empty">${empty}</p>`}</div>
+         <div class="dt-board" data-board="${esc(day)}" data-bpage="${pg.id}" role="group" aria-label="עמוד ${i + 1} מתוך ${count} בפרק ${esc(ch.title)} באלבום. אפשר לגרור כל פריט כדי לסדר את העמוד.">${items.map(it => itemHTML(day, it)).join('')}${items.length ? '' : `<p class="dt-board-empty">${empty}</p>`}</div>
          <div class="dt-board-tools" data-board-tools>${boardTools(day)}</div></div></div>
-       <div class="dt-controls dt-board-more">${button('כל המדבקות', 'goto:18', 'secondary')}${button('הוספת תמונה', 'goto:14', 'secondary')}</div>`, '', 'MEMORIES / ' + day);
+       <div class="dt-controls dt-board-more">${button('כל המדבקות', 'goto:' + P.stickers, 'secondary')}${button('הוספת תמונות', 'goto:' + P.addPhotos, 'secondary')}</div>`, '', 'MEMORIES / ' + ch.title);
   }
   /* A small picture of a page in a look, with the page's own photos: the family sees the result before choosing it. */
   function miniPage(pg, style) {
@@ -669,9 +792,9 @@
     const b = dayBoard(day), i = pageIndex(day), pg = b.pages[i], n = pagePhotos(pg).length;
     const card = style => `<button type="button" class="dt-style-card" role="radio" aria-checked="${pg.style === style}" data-action="pagestyle:${style}">
       ${miniPage(pg, style)}<strong>${STYLE_NAMES[style]}</strong><span>${STYLE_HINTS[style]}</span></button>`;
-    return `<h2>עיצוב העמוד</h2><p class="dt-small">עמוד ${i + 1} מתוך ${b.pages.length} של יום ${esc(day)}${n ? ' · ' + photoCount(n) : ''}. בוחרים, והעמוד מסתדר מעצמו.</p>
+    return `<h2>עיצוב העמוד</h2><p class="dt-small">עמוד ${i + 1} מתוך ${b.pages.length} בפרק ״${esc(chapterTitle(day))}״${n ? ' · ' + photoCount(n) : ''}. בוחרים, והעמוד מסתדר מעצמו.</p>
       <div class="dt-style-grid" role="radiogroup" aria-label="העיצוב של העמוד">${PAGE_STYLES.map(card).join('')}</div>
-      ${b.pages.length > 1 ? `<label class="dt-preference"><input type="checkbox" data-style-all ${designAll ? 'checked' : ''}>אותו עיצוב לכל ${b.pages.length} העמודים של יום ${esc(day)}</label>` : ''}
+      ${b.pages.length > 1 ? `<label class="dt-preference"><input type="checkbox" data-style-all ${designAll ? 'checked' : ''}>אותו עיצוב לכל ${b.pages.length} העמודים של הפרק</label>` : ''}
       <div class="dt-controls">${button('סיום', 'close', 'accent')}</div>`;
   }
   const designDialog = day => openDialog(`<div data-design>${designMarkup(day)}</div>`);
@@ -693,11 +816,11 @@
         }).join('')}</div></section>`;
     };
     const pages = evenSizes(total || 1, b.per).length;
-    return `<h2>כל העמודים של יום ${esc(day)}</h2>
+    return `<h2>כל העמודים של ״${esc(chapterTitle(day))}״</h2>
       <p class="dt-small">${photoCount(total)} ב־${b.pages.length === 1 ? 'עמוד אחד' : b.pages.length + ' עמודים'}. נגעו בתמונות כדי לבחור אותן, ואז ב״העברה לכאן״ בעמוד שאליו הן עוברות.</p>
       <p class="dt-org-count" role="status" tabindex="-1" data-repaint-focus>${picked ? (picked === 1 ? 'נבחרה תמונה אחת' : `נבחרו ${picked} תמונות`) : ''}</p>
       <div class="dt-org-pages dt-picker-scroll" data-org-scroll>${b.pages.map(page).join('')}
-        <section class="dt-org-page dt-org-new" aria-label="עמוד חדש"><header><b>עמוד חדש</b><span>בסוף היום</span>${picked ? '<button type="button" class="dt-org-here" data-action="orgmove:new">העברה לכאן</button>' : ''}</header></section></div>
+        <section class="dt-org-page dt-org-new" aria-label="עמוד חדש"><header><b>עמוד חדש</b><span>בסוף הפרק</span>${picked ? '<button type="button" class="dt-org-here" data-action="orgmove:new">העברה לכאן</button>' : ''}</header></section></div>
       <details class="dt-org-auto" data-org-auto${orgSure ? ' open' : ''}><summary>חלוקה אוטומטית מחדש</summary>
         <fieldset class="dt-field"><legend>כמה תמונות בכל עמוד?</legend><div class="dt-seg">${[1, 2, 3, 4, 5, 6].map(k => `<label><input type="radio" name="per" value="${k}" data-org-per ${b.per === k ? 'checked' : ''}><span>${k}</span></label>`).join('')}</div></fieldset>
         <fieldset class="dt-field"><legend>איך העמודים ייראו?</legend><div class="dt-seg dt-seg-words">${PAGE_PLANS.map(k => `<label><input type="radio" name="plan" value="${k}" data-org-plan ${b.plan === k ? 'checked' : ''}><span>${STYLE_NAMES[k]}</span></label>`).join('')}</div></fieldset>
@@ -736,15 +859,15 @@
   const repaintPickers = () => root.querySelectorAll('[data-picker]').forEach(el => { el.innerHTML = stickerPicker(); });
   function stickersPage(n) {
     return wrap(n, eyebrow('A LITTLE PRINTED SOUVENIR') +
-      `<h2>מזכרות<br>מנייר וצבע.</h2><label class="dt-field"><span>מוסיפים לעמוד של יום</span>${selectDays(state.albumDay, 'data-album-day aria-label="יום היעד למדבקות"')}</label>
+      `<h2>מזכרות<br>מנייר וצבע.</h2><label class="dt-field"><span>מוסיפים לעמוד בפרק</span>${selectChapter(validChapter(state.albumDay), 'data-album-day aria-label="הפרק שאליו מוסיפים מדבקות"')}</label>
        <p class="dt-small">אפשר להוסיף אותה מדבקה כמה פעמים, ואז לגרור אותן באלבום. ״הסרת אחת״ לא מוחקת מדבקה מהערכה.</p>
        <div class="dt-page-content" data-picker>${stickerPicker()}</div>
-       <div class="dt-controls">${button('לסדר את העמוד', 'goto:17', 'secondary')}</div>`, '', 'PRINTED SOUVENIRS');
+       <div class="dt-controls">${button('לסדר את העמוד', 'goto:' + P.album, 'secondary')}</div>`, '', 'PRINTED SOUVENIRS');
   }
 
   /* ── dialogs: what to put on the page ── */
   function addMenu() {
-    openDialog(`<h2>מה מוסיפים לעמוד?</h2><p class="dt-small">העמוד של יום ${esc(state.albumDay)}</p>
+    openDialog(`<h2>מה מוסיפים לעמוד?</h2><p class="dt-small">עמוד ${pageIndex(state.albumDay) + 1} בפרק ״${esc(chapterTitle(state.albumDay))}״</p>
       <div class="dt-add-menu">
         <button type="button" data-action="addmenu:sticker"><strong>מדבקה</strong><span>${stickerCatalog.length} מדבקות, כולל המשפחה</span></button>
         <button type="button" data-action="addmenu:text"><strong>טקסט</strong><span>פתק, תווית או כתב ישר על הנייר</span></button>
@@ -775,10 +898,10 @@
     const day = state.albumDay, all = dayItems(day);
     const notes = state.notes.filter(x => !all.some(i => i.kind === 'note' && i.ref === x.id));
     const pics = photos.filter(p => p.day === day && !all.some(i => i.kind === 'photo' && i.ref === p.id));
-    openDialog(`<h2>מהיומן ומהתמונות</h2><p class="dt-small">פתקים ותמונות שלא נמצאים באף עמוד של יום ${esc(day)}. מה שתוסיפו ייכנס לעמוד ${pageIndex(day) + 1}.</p>
-      <div class="dt-picker-scroll">${notes.map(x => `<div class="dt-add-row"><span><b>${esc(x.day)} · ${esc(x.type)}</b>${esc(x.text.slice(0, 90))}</span><button type="button" data-action="addnote:${x.id}">הוספה</button></div>`).join('')}
-      ${pics.map(p => `<div class="dt-add-row"><span><img src="${p.url}" alt="" class="dt-add-thumb"><b>תמונה מיום ${esc(p.day)}</b></span><button type="button" data-action="addphoto:${p.id}">הוספה</button></div>`).join('')}
-      ${notes.length || pics.length ? '' : '<p class="dt-empty-line">אין כרגע פתקים או תמונות להוסיף. כתבו רגע ביומן או הוסיפו תמונה, והם יופיעו כאן ובעמוד.</p>'}</div>
+    openDialog(`<h2>מהיומן ומהתמונות</h2><p class="dt-small">רגעים ותמונות שלא נמצאים באף עמוד של הפרק ״${esc(chapterTitle(day))}״. מה שתוסיפו ייכנס לעמוד ${pageIndex(day) + 1}.</p>
+      <div class="dt-picker-scroll">${notes.map(x => `<div class="dt-add-row"><span><b>${esc(chapterTitle(x.day))} · ${esc(x.type)}</b>${esc(x.text.slice(0, 90))}</span><button type="button" data-action="addnote:${x.id}">הוספה</button></div>`).join('')}
+      ${pics.map(p => `<div class="dt-add-row"><span><img src="${p.url}" alt="" class="dt-add-thumb"><b>תמונה · ${esc(chapterTitle(p.day))}</b></span><button type="button" data-action="addphoto:${p.id}">הוספה</button></div>`).join('')}
+      ${notes.length || pics.length ? '' : '<p class="dt-empty-line">אין כרגע רגעים או תמונות להוסיף. כתבו רגע או הוסיפו תמונה, והם יופיעו כאן ובעמוד.</p>'}</div>
       <div class="dt-controls">${button('סיום', 'close', 'accent')}</div>`);
   }
 
@@ -921,7 +1044,7 @@
     else if (action === 'stickerfilter') { stickerFilter = args[0]; repaintPickers(); }
     else if (action === 'stickeradd') {
       const it = addItem(day, {kind:'sticker', ref:args.join(':')});
-      boardSel = it.id; save(); repaintPickers(); refresh(); announce('המדבקה נוספה לעמוד של יום ' + day + '. אפשר לגרור אותה באלבום.');
+      boardSel = it.id; save(); repaintPickers(); refresh(); announce('המדבקה נוספה לעמוד בפרק ״' + chapterTitle(day) + '״. אפשר לגרור אותה באלבום.');
     }
     else if (action === 'stickerremove') {
       const ref = args.join(':'), mine = curPage(day).items.filter(i => i.kind === 'sticker' && i.ref === ref).sort((p, q) => q.z - p.z)[0];
@@ -942,7 +1065,7 @@
       else if (args[0] === 'new') { b.pages.splice(i + 1, 0, newPage(styleFor(b.plan, i + 1))); showPage(day, i + 1); }
       boardSel = null; save(); refresh();
       const now = pageIndex(day);
-      announce(args[0] === 'new' ? `נוסף עמוד ${now + 1} ביום ${day}` : `עמוד ${now + 1} מתוך ${b.pages.length}`);
+      announce(args[0] === 'new' ? `נוסף עמוד ${now + 1} בפרק ״${chapterTitle(day)}״` : `עמוד ${now + 1} מתוך ${b.pages.length}`);
       if (!currentSpread.querySelector('.dt-pager :focus')) currentSpread.querySelector(`.dt-pager [data-action="apage:${args[0] === 'prev' ? 'prev' : 'next'}"]:not(:disabled)`)?.focus({preventScroll:true});
     }
     else if (action === 'pagedesign') { designAll = false; designDialog(day); }
@@ -1018,45 +1141,350 @@
     }
     save(); closeDialog(); refresh();
   }
+  /* ───────────── The book itself: cover, contents, the shelf, design, printing, back cover ───────────── */
+  const Food = window.DaytrippingFood || null;
+  const HE = /[֐-׿]/;
+  const VOLUMES = ['ONE', 'TWO', 'THREE', 'FOUR', 'FIVE', 'SIX', 'SEVEN', 'EIGHT', 'NINE', 'TEN'];
+  const VOLUMES_HE = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שביעי', 'שמיני', 'תשיעי', 'עשירי'];
+  const volumeIndex = () => Math.max(0, shelf.books.indexOf(bookEntry));
+  const bookCredit = () => [state.book.who, state.book.when].filter(Boolean).join(' · ');
+  /* A short Latin title breaks after its first word, as the first book always did ("Day / tripping."). */
+  const coverTitle = t => {
+    const he = HE.test(t), s = esc(t);
+    return `<div class="dt-cover-title${he ? ' dt-he' : ''}">${!he && t.length <= 28 && t.includes(' ') ? s.replace(' ', '<br>') : s}</div>`;
+  };
+  function coverPage(n) {
+    const b = state.book;
+    return `<article class="dt-page dt-photo-cover" data-page="${n}" aria-label="כריכת הספר"><img src="${assets.journey}" alt="איור נוף גשום, בקתה ודרך בין הגבעות"><div class="dt-cover-lettering"><div>${b.eyebrow ? eyebrow(esc(b.eyebrow)) : ''}${coverTitle(b.title)}</div><div class="dt-cover-bottom">${b.sub ? `<h2>${lines(b.sub)}</h2>` : ''}${bookCredit() ? `<p class="dt-small">${esc(bookCredit())}</p>` : ''}<p class="dt-swipe-hint">${swipeIcon}החליקו על הדף כדי לדפדף</p></div></div>${folio(n, 'VOLUME ' + (VOLUMES[volumeIndex()] || volumeIndex() + 1))}</article>`;
+  }
+  function backPage(n) {
+    const t = state.book.back.text, vol = VOLUMES_HE[volumeIndex()];
+    return wrap(n, eyebrow('MORE LITTLE GETAWAYS TO COME') + `<h2 style="font-size:48px;margin-top:30px">לא סוף<br>הדרך.</h2><div style="flex:1;display:flex;align-items:center;justify-content:center"><span class="dt-sticker" role="img" aria-label="דגלון מסע מאויר" style="background-position:100% 100%;width:235px;height:235px"></span></div><p class="dt-lede">${t ? lines(t) : (vol ? 'כרך ' + vol + '.' : 'עוד כרך.') + '<br>עוד הרבה דפים למלא.'}</p><div class="dt-controls">${button('בחזרה להתחלה', 'goto:0', 'secondary')}</div>`, '', 'UNTIL NEXT TIME');
+  }
   function contentsPage(n) {
-    return wrap(n, eyebrow('A FEW DAYS / A WHOLE LITTLE WORLD') +
-      `<h2>לא צריך לנסוע רחוק<br>כדי להיות במקום אחר.</h2><p class="dt-lede">יוצאים מהבית, עוצרים אצל איציק ובחומוס, וממשיכים אל סוף שבוע בגולן.</p>
-       <div class="dt-page-content"><div class="dt-trip-summary"><div><strong>3</strong><span>ימים של חופשה</span></div><div><strong>${state.stops.length}</strong><span>תחנות בדרך</span></div><div><strong>1</strong><span>ספר שנשאר</span></div></div>
-         <div class="dt-contents-list">${chapters.slice(1).map(c => `<button type="button" data-action="goto:${c.start}"><span>${c.name}</span><span>${String(c.start + 1).padStart(2, '0')}</span></button>`).join('')}</div>
-         <div class="dt-settings"><h3>על הספר</h3>
+    const b = state.book, chapters = state.chapters.length;
+    const toc = [['המסע: פרקים ומקומות', P.journey], ['רגעים במילים', P.write], ['מה אכלנו', P.food], ['התמונות', P.addPhotos], ['האלבום', P.album], ['עיצוב והדפסה', P.design], ['רשימות לדרך', P.pack]];
+    return wrap(n, eyebrow(esc(b.eyebrow || 'OUR TRAVEL JOURNAL')) +
+      `<h2><bdi>${esc(b.title)}</bdi></h2><p class="dt-lede">${b.sub ? lines(b.sub) : 'יומן מסע שהופך לאלבום מודפס.'}</p>
+       <div class="dt-page-content"><div class="dt-trip-summary"><div><strong>${chapters}</strong><span>${chapters === 1 ? 'פרק' : 'פרקים'}</span></div><div><strong>${photos.length}</strong><span>תמונות</span></div><div><strong>${state.places.length}</strong><span>מקומות</span></div></div>
+         <div class="dt-contents-list">${toc.map(([t, p]) => `<button type="button" data-action="goto:${p}"><span>${t}</span><span>${String(p + 1).padStart(2, '0')}</span></button>`).join('')}</div>
+         <div class="dt-settings"><h3>הספר הזה</h3>
+           <div class="dt-controls">${button('פרטי הספר', 'bookinfo', 'secondary')}${button('המדף: כל הספרים', 'shelf', 'secondary')}</div>
            <label class="dt-preference"><input type="checkbox" data-quiet ${state.quiet ? 'checked' : ''}>דפדוף שקט, בלי תנועת דפים</label>
            ${reduced.matches ? '<p class="dt-small">המכשיר מבקש להפחית תנועה, ולכן הדפים מתחלפים בלי אנימציה.</p>' : ''}
-           <div class="dt-controls">${button('ייצוא ספרון ל־PDF', 'export', 'accent')}</div>
-           <p class="dt-small">ספרון A5 מעוצב: מסלול ומפה, רשימות, מתכונים, היומן והתמונות שלכם. הקובץ נוצר במכשיר ולא נשלח לשום מקום.</p>
            <p class="dt-small" data-save-state>${saveText()}</p>
            <div class="dt-controls">${button('בדיקת מערכת', 'syscheck', 'secondary')}</div>
            <p class="dt-small">משהו לא עובד? הבדיקה מראה מה תקין בטלפון הזה (מפה, מיקום, מצלמה, אחסון) ומכינה דוח קצר לשליחה.</p>
-           <p class="dt-small">האיורים מקוריים לעיצוב הספר. הם אינם צילומים של מקום האירוח.</p></div></div>`, '', 'CONTENTS');
-  }
-  function pageHTML(n) {
-    if (n === 0) return `<article class="dt-page dt-photo-cover" data-page="0" aria-label="כריכת הספר"><img src="${assets.journey}" alt="איור נוף גשום, בקתה ודרך בין הגבעות"><div class="dt-cover-lettering"><div>${eyebrow('A WEEKEND IN THE NORTH')}<div class="dt-cover-title">Day<br>tripping.</div></div><div class="dt-cover-bottom"><h2>גשם בדרך.<br>חום בבקתה.</h2><p class="dt-small">סטיב, רוני ורות · דצמבר 2026</p><p class="dt-swipe-hint">${swipeIcon}החליקו על הדף כדי לדפדף</p></div></div>${folio(0, 'VOLUME ONE')}</article>`;
-    if (n === 1) return contentsPage(n);
-    if (n === 2) return listPage(n, packGroup);
-    if (n === 3) return listPage(n, shoppingGroup);
-    if (n === 4) return routePage(n);
-    if (n === 5) return alertsPage(n);
-    if (n === 6) return wrap(n, `<span class="dt-ribbon" aria-hidden="true"></span><div class="dt-cook-title">${eyebrow('RECIPES FOR A LITTLE GETAWAY')}<h2>מטבח קטן.<br>תיאבון גדול.</h2><p class="dt-small">ארבעה מתכונים לחופשה איטית.<br>צמחוני, בלי בצל, עם מה שיש בבקתה.</p></div><img class="dt-kitchen-hero" src="${assets.kitchen}" alt="איור דפוס מקורי של פסטה, פטריות, שום וקפה על שולחן"><div class="dt-cover-actions"><span class="dt-small">קצת לבשל.<br>הרבה להיות יחד.</span>${button('למתכון הראשון', 'goto:7', 'accent')}</div>`, 'dt-cookbook-cover', 'THE CABIN COOKBOOK');
-    if (n >= 7 && n <= 10) return recipePage(n, n - 7);
-    if (n === 11) return wrap(n, eyebrow('GOOD FOOD / NO RUSH') +
-      `<h2>ארבע סיבות<br>להישאר בפנים.</h2><p class="dt-lede">המתכונים נבנו לכיריים, סיר ומחבת. הכמויות מתעדכנות לפי מספר המנות שתבחרו.</p>
-       <div class="dt-page-content"><div class="dt-contents-list">${recipes.map((r, i) => `<button type="button" data-action="goto:${i + 7}"><span>${r.titlePlain}</span><span>${r.time}</span></button>`).join('')}</div><div class="dt-line"></div>
-         <p class="dt-hand-note">קול הגשם מבחוץ,<br>ריח של חמאה ושום בפנים.</p>${sticker(0)}${sticker(1)}</div>
-       <div class="dt-controls">${button('לרשימת הקניות', 'goto:3', 'secondary')}</div>`, '', 'THE COOKBOOK INDEX');
-    if (n === 12) return notesPage(n);
-    if (n === 13) return notesListPage(n);
-    if (n === 14) return uploadPage(n);
-    if (n === 15) return galleryPage(n);
-    if (n === 16) return `<article class="dt-page dt-photo-cover" data-page="16" aria-label="עמוד 17"><img src="${assets.journey}" alt="איור נוף לעטיפת האלבום" style="object-position:70% 55%"><div class="dt-cover-lettering"><div>${eyebrow('OUR FIRST LITTLE VOLUME')}<h2 style="font-size:46px">הימים<br>שניקח<br>איתנו.</h2></div><div><p class="dt-small">תמונות, מילים ומזכרות מהדרך.</p><div class="dt-controls">${button('פותחים את האלבום', 'goto:17', 'accent')}</div></div></div>${folio(n, 'THE FAMILY SCRAPBOOK')}</article>`;
-    if (n === 17) return albumPage(n, state.albumDay);
-    if (n === 18) return stickersPage(n);
-    return wrap(n, eyebrow('MORE LITTLE GETAWAYS TO COME') + `<h2 style="font-size:48px;margin-top:30px">לא סוף<br>הדרך.</h2><div style="flex:1;display:flex;align-items:center;justify-content:center"><span class="dt-sticker" role="img" aria-label="דגלון מסע מאויר" style="background-position:100% 100%;width:235px;height:235px"></span></div><p class="dt-lede">כרך ראשון.<br>עוד הרבה דפים למלא.</p><div class="dt-controls">${button('בחזרה להתחלה', 'goto:0', 'secondary')}</div>`, '', 'UNTIL NEXT TIME');
+           <p class="dt-small">האיורים מקוריים לעיצוב הספר.</p></div></div>`, '', 'CONTENTS');
   }
 
+  /* ── the album's automation: how pages make themselves ── */
+  function automationPage(n) {
+    const a = state.auto;
+    return wrap(n, eyebrow('THE ALBUM LAYS ITSELF OUT') +
+      `<h2>האלבום<br>מסתדר לבד.</h2><p class="dt-lede">מוסיפים תמונות ורגעים, והעמודים נבנים מעצמם. כאן בוחרים איך; בכל עמוד אפשר גם לשנות ביד.</p>
+       <div class="dt-page-content">
+         <fieldset class="dt-field"><legend>כמה תמונות בעמוד?</legend><div class="dt-seg">${[1, 2, 3, 4, 5, 6].map(k => `<label><input type="radio" name="aper" value="${k}" data-auto-per ${a.per === k ? 'checked' : ''}><span>${k}</span></label>`).join('')}</div></fieldset>
+         <fieldset class="dt-field"><legend>איך העמודים ייראו?</legend><div class="dt-seg dt-seg-words">${PAGE_PLANS.map(k => `<label><input type="radio" name="aplan" value="${k}" data-auto-plan ${a.plan === k ? 'checked' : ''}><span>${STYLE_NAMES[k]}</span></label>`).join('')}</div></fieldset>
+         <p class="dt-small">״מתחלף״ מחליף עיצוב מעמוד לעמוד: תמונה מובילה, קולאז׳ ופסיפס. ההגדרה חלה על תמונות חדשות בכל הפרקים.</p>
+         <label class="dt-preference"><input type="checkbox" data-auto="captions" ${a.captions !== 'none' ? 'checked' : ''}>שם הפרק בשוליים של כל תמונה</label>
+         <label class="dt-preference"><input type="checkbox" data-auto="moments" ${a.moments ? 'checked' : ''}>רגע שכותבים נכנס לבד לעמוד של הפרק שלו</label>
+         <div class="dt-controls">${button('לסדר את כל האלבום מחדש', 'autoall', 'secondary')}${button('לאלבום', 'goto:' + P.album, 'accent')}</div>
+         <p class="dt-small">״לסדר מחדש״ מחלק את התמונות של כל פרק לעמודים לפי ההגדרות כאן. סידור שעשיתם ביד מתחלף; מדבקות, טקסטים ורגעים נשארים בעמודים שלהם.</p></div>`, '', 'THE AUTOMATIC ALBUM');
+  }
+
+  /* ── designing and printing the book ── */
+  const PARTS = [['places', 'מפת המקומות', 'כל המקומות ששמרנו, על מפה אחת'], ['moments', 'הרגעים', 'הציטוטים, הסיפורים והרגעים, לפי פרקים'], ['food', 'מה אכלנו', 'עמוד לכל מנה, עם התמונה והמתכון']];
+  function designPage(n) {
+    const b = state.book, parts = state.print.parts;
+    return wrap(n, eyebrow('DESIGNING THE PRINTED BOOK') +
+      `<h2>הספר<br>המודפס.</h2><p class="dt-lede">הכריכה, השמות והחלקים שנכנסים לספר. מה שבוחרים כאן נכנס לקובץ ההדפסה.</p>
+       <div class="dt-page-content">
+         <div class="dt-mini-cover" aria-hidden="true"><img src="${assets.journey}" alt=""><span>${b.eyebrow ? `<small>${esc(b.eyebrow)}</small>` : ''}<b class="${HE.test(b.title) ? 'dt-he' : ''}"><bdi>${esc(b.title)}</bdi></b><i>${esc(bookCredit())}</i></span></div>
+         <div class="dt-controls">${button('פרטי הספר והכריכה', 'bookinfo', 'secondary')}</div>
+         <h3>מה נכנס לספר?</h3>
+         <p class="dt-small">תמיד: הכריכה, תוכן העניינים, ועמודי האלבום של כל פרק.</p>
+         ${PARTS.map(([k, t, hint]) => `<label class="dt-preference"><input type="checkbox" data-part="${k}" ${parts[k] ? 'checked' : ''}><span><b>${t}</b> <span class="dt-small">${hint}</span></span></label>`).join('')}
+         <div class="dt-controls">${button('להדפסה', 'goto:' + P.print, 'accent')}</div></div>`, '', 'DESIGN');
+  }
+  function bookletCounts() {
+    const parts = state.print.parts, pages = state.chapters.reduce((sum, c) => sum + dayBoard(c.id).pages.filter(pg => pg.items.length).length, 0);
+    return [[state.chapters.length, 'פרקים'], [pages, 'עמודי אלבום'], [photos.length, 'תמונות'],
+      ...(parts.moments ? [[state.notes.length, 'רגעים']] : []), ...(parts.food ? [[state.dishes.length, 'מנות']] : []), ...(parts.places ? [[state.places.filter(Geo.placed).length, 'מקומות במפה']] : [])];
+  }
+  function printPage(n) {
+    return wrap(n, eyebrow('READY TO PRINT') +
+      `<h2>להדפיס<br>את הספר.</h2><p class="dt-lede">קובץ PDF מעוצב בגודל A5, מוכן להדפסה בבית או בבית דפוס.</p>
+       <div class="dt-page-content"><ul class="dt-print-summary">${bookletCounts().map(([k, t]) => `<li><b>${k}</b><span>${t}</span></li>`).join('')}</ul>
+         <div class="dt-controls">${button('הכנת קובץ להדפסה', 'export', 'accent')}</div>
+         <p class="dt-small">הקובץ נוצר במכשיר ולא נשלח לשום מקום.${nativeApp() ? ' הוא נשמר בתיקיית ההורדות של הטלפון.' : ''}</p>
+         <div class="dt-controls">${button('לשנות מה נכנס לספר', 'goto:' + P.design, 'secondary')}</div>
+         <p class="dt-hand-note">מה שצילמנו בדרך<br>יחזור אלינו על נייר.</p></div>`, '', 'PRINT');
+  }
+
+  function pageHTML(n) {
+    switch (n) {
+      case P.cover: return coverPage(n);
+      case P.contents: return contentsPage(n);
+      case P.journey: return journeyPage(n);
+      case P.places: return placesPage(n);
+      case P.write: return notesPage(n);
+      case P.moments: return notesListPage(n);
+      case P.food: return foodPage(n);
+      case P.dish: return dishPage(n);
+      case P.addPhotos: return uploadPage(n);
+      case P.photos: return galleryPage(n);
+      case P.album: return albumPage(n, validChapter(state.albumDay));
+      case P.stickers: return stickersPage(n);
+      case P.auto: return automationPage(n);
+      case P.design: return designPage(n);
+      case P.pack: return listPage(n, packGroup);
+      case P.shop: return listPage(n, shoppingGroup);
+      case P.print: return printPage(n);
+      default: return backPage(n);
+    }
+  }
+
+  /* ───────────── Dialogs of the book: its details, the shelf, a new book ───────────── */
+  function bookInfoDialog() {
+    const b = state.book;
+    openDialog(`<h2>פרטי הספר</h2><p class="dt-small">מה שכתוב על הכריכה, בתוכן העניינים ובקובץ ההדפסה.</p>
+      <form data-form="bookinfo">
+        <label class="dt-field"><span>שם הספר</span><input type="text" name="title" value="${esc(b.title)}" required maxlength="80"></label>
+        <label class="dt-field"><span>שורה קטנה מעל השם (באנגלית יפה במיוחד)</span><input type="text" name="eyebrow" value="${esc(b.eyebrow)}" maxlength="80" placeholder="A WEEKEND IN THE NORTH"></label>
+        <label class="dt-field"><span>משפט על הכריכה</span><textarea name="sub" rows="2" maxlength="200" placeholder="גשם בדרך.&#10;חום בבקתה.">${esc(b.sub)}</textarea></label>
+        <label class="dt-field"><span>מי בטיול?</span><input type="text" name="who" value="${esc(b.who)}" maxlength="120"></label>
+        <label class="dt-field"><span>מתי?</span><input type="text" name="when" value="${esc(b.when)}" maxlength="80" placeholder="דצמבר 2026"></label>
+        <label class="dt-field"><span>מילים לכריכה האחורית</span><textarea name="back" rows="2" maxlength="300" placeholder="כרך ראשון.&#10;עוד הרבה דפים למלא.">${esc(b.back.text)}</textarea></label>
+        <div class="dt-controls">${button('ביטול', 'close', 'secondary')}<button class="dt-button accent" type="submit">שמירה</button></div></form>`);
+  }
+  const shortDate = t => { try { return new Date(t).toLocaleDateString('he-IL', {day:'numeric', month:'short', year:'numeric'}); } catch { return ''; } };
+  function shelfDialog() {
+    openDialog(`<h2>המדף שלנו</h2><p class="dt-small">ספר לכל טיול. כל ספר שומר את הפרקים, המקומות, הרגעים והתמונות שלו.</p>
+      <ul class="dt-shelf">${shelf.books.map((b, i) => `<li class="dt-shelf-book${b.id === BOOK_ID ? ' current' : ''}"><span class="dt-shelf-spine" data-tone="${i % 4}" aria-hidden="true"></span>
+        <span class="dt-shelf-text"><strong><bdi>${esc(b.title || 'ספר בלי שם')}</bdi></strong><span class="dt-small">${esc([b.when, b.id === BOOK_ID ? 'הספר הפתוח' : b.updated ? 'עודכן ' + shortDate(b.updated) : ''].filter(Boolean).join(' · '))}</span></span>
+        ${b.id === BOOK_ID ? '' : `<span class="dt-shelf-tools">${button('פתיחה', 'bookopen:' + b.id, 'secondary')}<button type="button" class="dt-link" data-action="bookdelete:${b.id}">מחיקה</button></span>`}</li>`).join('')}</ul>
+      <div class="dt-controls">${button('ספר חדש לטיול חדש', 'booknew', 'accent')}${button('סגירה', 'close', 'secondary')}</div>`);
+  }
+  function newBookDialog() {
+    openDialog(`<h2>ספר חדש</h2><p class="dt-small">כמה פרטים, וזה מתחיל. הכול אפשר לשנות אחר כך.</p>
+      <form data-form="newbook">
+        <label class="dt-field"><span>איך קוראים לטיול?</span><input type="text" name="title" required maxlength="80" placeholder="למשל: שבוע בגליל"></label>
+        <label class="dt-field"><span>מי בטיול?</span><input type="text" name="who" maxlength="120" placeholder="למשל: אבא, אמא ונועה"></label>
+        <div class="dt-field-pair"><label class="dt-field"><span>מתאריך</span><input type="date" name="from"></label><label class="dt-field"><span>עד תאריך</span><input type="date" name="to"></label></div>
+        <p class="dt-small">עם תאריכים, הספר נפתח עם פרק לכל יום, ותמונות ייכנסו לבד ליום שבו צולמו. אפשר גם בלי, ולהוסיף פרקים בדרך.</p>
+        <div class="dt-controls">${button('ביטול', 'close', 'secondary')}<button class="dt-button accent" type="submit">יוצרים את הספר</button></div></form>`);
+  }
+  const ORDINALS = ['הראשון', 'השני', 'השלישי', 'הרביעי', 'החמישי', 'השישי', 'השביעי', 'השמיני', 'התשיעי', 'העשירי'];
+  const dayTitle = i => i < ORDINALS.length ? 'היום ' + ORDINALS[i] : 'יום ' + (i + 1);
+  const isoDay = d => d.toISOString().slice(0, 10);
+  /* One chapter for each day of the trip (up to two months). */
+  function chaptersForDates(from, to) {
+    const a = new Date(from + 'T12:00:00Z'), b = new Date((to || from) + 'T12:00:00Z');
+    if (isNaN(a) || isNaN(b) || b < a) return null;
+    const out = [];
+    for (let d = new Date(a), i = 0; d <= b && i < 62; d.setUTCDate(d.getUTCDate() + 1), i++) out.push({id:uid(), title:dayTitle(i), sub:'', date:isoDay(d)});
+    return out;
+  }
+  function createBook(values) {
+    const title = str(values.get('title'), 80).trim();
+    if (!title) return;
+    const from = String(values.get('from') || ''), to = String(values.get('to') || ''), who = str(values.get('who'), 120).trim();
+    const chapters = /^\d{4}-\d{2}-\d{2}$/.test(from) ? chaptersForDates(from, /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : from) : null;
+    let when = '';
+    try { if (chapters) when = new Date(from + 'T12:00:00').toLocaleDateString('he-IL', {month:'long', year:'numeric'}); } catch { /* no date line */ }
+    const id = 'b-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), key = 'daytripping-book-' + id;
+    const s = blankBook({title, who, when, chapters});
+    s.albumDay = s.draft.day = s.chapters[0].id;
+    s.auto.chapters = chapters ? 'date' : 'manual';
+    captureDraft(); rememberPosition();
+    try {
+      writeJSON(key, s);
+      shelf.books.push({id, key, title, who, when, created:Date.now(), updated:Date.now()});
+      shelf.current = id;
+      writeJSON(SHELF_KEY, shelf);
+    } catch {
+      try { localStorage.removeItem(key); } catch { /* nothing was written */ }
+      shelf.books = shelf.books.filter(x => x.id !== id); shelf.current = BOOK_ID;
+      announce('אין מקום לשמור ספר חדש במכשיר הזה'); return;
+    }
+    location.reload();
+  }
+  function openBook(id) {
+    if (!shelf.books.some(b => b.id === id) || id === BOOK_ID) return;
+    captureDraft(); rememberPosition();
+    shelf.current = id;
+    try { writeJSON(SHELF_KEY, shelf); } catch { shelf.current = BOOK_ID; announce('לא הצלחנו לפתוח את הספר'); return; }
+    location.reload();
+  }
+  /* Deletes another book: its saved state and every picture it kept on the device. */
+  async function deleteBook(id) {
+    const entry = shelf.books.find(b => b.id === id);
+    if (!entry || id === BOOK_ID) return;
+    try {
+      const db = await openDB();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('photos', 'readwrite'), req = tx.objectStore('photos').openCursor();
+        req.onsuccess = () => { const c = req.result; if (!c) return; if ((c.value.book || FIRST_BOOK) === id) c.delete(); c.continue(); };
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
+      });
+    } catch { /* no pictures kept here */ }
+    try { localStorage.removeItem(entry.key); localStorage.removeItem(entry.key + '-2x'); } catch { /* already gone */ }
+    shelf.books = shelf.books.filter(b => b.id !== id);
+    save();
+    shelfDialog();
+    announce(`״${entry.title || 'הספר'}״ נמחק מהמדף`);
+  }
+
+  /* ───────────── Chapters: add, rename, reorder, remove (what was in a removed chapter moves, never disappears) ───────────── */
+  function chapterDialog(id) {
+    const c = id ? chapterById(id) : null;
+    openDialog(`<h2>${c ? 'עריכת הפרק' : 'פרק חדש'}</h2>
+      <form data-form="chapter" data-chapter="${c ? esc(c.id) : ''}">
+        <label class="dt-field"><span>שם הפרק</span><input type="text" name="title" value="${esc(c?.title || '')}" required maxlength="60" placeholder="למשל: היום השני, או: בדרך לים"></label>
+        <label class="dt-field"><span>שורה קטנה (כותרת העמוד באלבום)</span><input type="text" name="sub" value="${esc(c?.sub || '')}" maxlength="120" placeholder="למשל: חום בבקתה."></label>
+        <label class="dt-field"><span>תאריך (לא חובה)</span><input type="date" name="date" value="${esc(c?.date || '')}"></label>
+        <div class="dt-controls">${button('ביטול', 'close', 'secondary')}<button class="dt-button accent" type="submit">${c ? 'שמירה' : 'הוספת הפרק'}</button></div>
+        ${c && state.chapters.length > 1 ? `<div class="dt-controls">${button('מחיקת הפרק', 'chapterdelete:' + esc(c.id), 'secondary')}</div>` : ''}</form>`);
+  }
+  function saveChapter(f, values) {
+    const title = str(values.get('title'), 60).trim();
+    if (!title) return;
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(values.get('date'))) ? String(values.get('date')) : '';
+    const sub = str(values.get('sub'), 120).trim(), id = f.dataset.chapter;
+    const c = id && chapterById(id);
+    if (c) Object.assign(c, {title, sub, date});
+    else {
+      const fresh = {id:uid(), title, sub, date};
+      // a dated chapter takes its place in the calendar; any other goes last
+      const at = date ? state.chapters.findIndex(x => x.date && x.date > date) : -1;
+      if (at < 0) state.chapters.push(fresh); else state.chapters.splice(at, 0, fresh);
+      state.albumDay = fresh.id;
+    }
+    save(); closeDialog(); refresh();
+    announce(c ? 'הפרק עודכן' : `נוסף הפרק ״${title}״`);
+  }
+  function moveChapter(id, delta) {
+    const i = state.chapters.findIndex(c => c.id === id), j = i + delta;
+    if (i < 0 || j < 0 || j >= state.chapters.length) return;
+    [state.chapters[i], state.chapters[j]] = [state.chapters[j], state.chapters[i]];
+    save(); refresh();
+    currentSpread.querySelector(`[data-action="chaptermove:${CSS.escape(id)}:${delta}"]:not(:disabled)`)?.focus({preventScroll:true});
+  }
+  function deleteChapterDialog(id) {
+    const i = state.chapters.findIndex(c => c.id === id);
+    if (i < 0 || state.chapters.length < 2) return;
+    const to = state.chapters[i ? i - 1 : 1], c = chapterCounts(id);
+    openDialog(`<h2>למחוק את הפרק ״${esc(state.chapters[i].title)}״?</h2>
+      <p>${countText(c) === 'עוד ריק' ? 'הפרק ריק, ואין מה להעביר.' : `מה שבפרק (${esc(countText(c))}) יעבור לפרק ״${esc(to.title)}״, כולל עמודי האלבום שלו. שום דבר לא נמחק.`}</p>
+      <div class="dt-controls">${button('ביטול', 'close', 'secondary')}${button('מחיקת הפרק', 'chapterdrop:' + esc(id), 'accent')}</div>`);
+  }
+  function dropChapter(id) {
+    const i = state.chapters.findIndex(c => c.id === id);
+    if (i < 0 || state.chapters.length < 2) return;
+    const to = state.chapters[i ? i - 1 : 1].id;
+    state.places.forEach(p => { if (p.chapter === id) p.chapter = to; });
+    state.notes.forEach(x => { if (x.day === id) x.day = to; });
+    state.dishes.forEach(d => { if (d.chapter === id) d.chapter = to; });
+    for (const p of photos.filter(x => x.day === id)) {
+      p.day = to;
+      if (p.persisted !== false) photoWrite('put', photoRecord(p)).catch(() => {});
+    }
+    // the album pages follow, after the pages the other chapter already has; what they showed is already on them
+    const from = state.board[id];
+    if (from) {
+      const into = dayBoard(to);
+      into.pages.push(...from.pages.filter(pg => pg.items.length));
+      into.seen = [...new Set([...into.seen, ...from.seen])];
+      delete state.board[id];
+    }
+    delete state.albumAt[id];
+    state.chapters.splice(i, 1);
+    if (state.albumDay === id) state.albumDay = to;
+    if (state.draft.day === id) state.draft.day = to;
+    save(); closeDialog(); refresh();
+    announce('הפרק נמחק, ומה שהיה בו עבר לפרק ״' + chapterTitle(to) + '״');
+  }
+
+  /* ───────────── The food we ate: dishes, their pictures and recipes ───────────── */
+  function newDish(name) {
+    const d = {id:uid(), name:name.slice(0, 120), chapter:validChapter(state.albumDay), where:'', note:'', img:null, recipe:null};
+    state.dishes.push(d);
+    state.dishAt = d.id;
+    save();
+    return d;
+  }
+  function dishDialog(id) {
+    const d = dishById(id);
+    if (!d) return;
+    openDialog(`<h2>עריכת המנה</h2>
+      <form data-form="dishinfo" data-dish="${d.id}">
+        <label class="dt-field"><span>מה אכלנו?</span><input type="text" name="name" value="${esc(d.name)}" required maxlength="120"></label>
+        <label class="dt-field"><span>באיזה פרק?</span>${selectChapter(d.chapter, 'name="chapter"')}</label>
+        <label class="dt-field"><span>איפה?</span><input type="text" name="where" value="${esc(d.where)}" maxlength="150" placeholder="למשל: בשוק, או בבקתה"></label>
+        <label class="dt-field"><span>מה זכור לנו?</span><textarea name="note" rows="3" maxlength="1000" placeholder="מי הכי אהב, מה היה מיוחד…">${esc(d.note)}</textarea></label>
+        <div class="dt-controls">${button('ביטול', 'close', 'secondary')}<button class="dt-button accent" type="submit">שמירה</button></div>
+        <div class="dt-controls">${button('מחיקת המנה', 'dishdelete:' + d.id, 'secondary')}</div></form>`);
+  }
+  /* A dish's picture: a new photo (gallery or camera), one of the book's photos, or none. */
+  function dishPhotoDialog(id) {
+    const d = dishById(id);
+    if (!d) return;
+    const app = nativePhotos();
+    const ways = app
+      ? `<div class="dt-photo-ways"><button type="button" class="dt-upload" data-action="dishpick:${d.id}"><span class="dt-upload-symbol">+</span><strong>מהגלריה</strong><span class="dt-small">תמונה אחת של המנה</span></button>
+          ${String(app.cameraAvailable ? app.cameraAvailable() : 'true') !== 'false' ? `<button type="button" class="dt-upload dt-camera-app" data-action="dishshot:${d.id}"><span class="dt-upload-symbol" aria-hidden="true">◉</span><strong>צילום עכשיו</strong><span class="dt-small">המנה עוד על השולחן?</span></button>` : ''}</div>`
+      : `<div class="dt-photo-ways"><label class="dt-upload"><span class="dt-upload-symbol">+</span><strong>מהגלריה</strong><span class="dt-small">תמונה אחת של המנה</span><input type="file" accept="image/*" data-dish-input="${d.id}"></label>
+          <label class="dt-upload dt-camera"><span class="dt-upload-symbol" aria-hidden="true">◉</span><strong>צילום עכשיו</strong><span class="dt-small">המנה עוד על השולחן?</span><input type="file" accept="image/*" capture="environment" data-dish-input="${d.id}"></label></div>`;
+    const mine = photos.filter(p => p.day === d.chapter), others = photos.filter(p => p.day !== d.chapter);
+    const pick = p => `<button type="button" class="dt-org-photo" data-action="dishbook:${d.id}:${esc(p.id)}" aria-pressed="${d.img?.kind === 'book' && d.img.ref === p.id}" aria-label="תמונה מ${esc(chapterTitle(p.day))}"><img src="${p.url}" alt="" draggable="false"></button>`;
+    openDialog(`<div data-photo-dialog><h2>תמונה של ${esc(d.name)}</h2>
+      ${ways}<p class="dt-small dt-photo-status" role="status" data-photo-status></p>
+      ${photos.length ? `<h3>או מהתמונות שבספר</h3><div class="dt-picker-scroll"><div class="dt-org-grid dt-dish-book">${[...mine, ...others].slice(0, 60).map(pick).join('')}</div></div>` : ''}
+      <div class="dt-controls">${d.img ? button('בלי תמונה', 'dishnoimg:' + d.id, 'secondary') : ''}${button('סגירה', 'close', 'secondary')}</div></div>`);
+  }
+  /* Keeps a dish's own picture (not an album photo) on the device, and lets go of the one it replaces. */
+  async function setDishPicture(d, img, blob, size) {
+    const old = d.img;
+    if (blob) {
+      const id = 'm-' + uid();
+      const rec = {id, book:BOOK_ID, kind:'dish', day:'', file:blob, name:'dish.jpg', w:size.w, h:size.h, added:Date.now()};
+      try { await photoWrite('put', rec); } catch { /* kept for this visit only */ }
+      media.set(id, {url:URL.createObjectURL(blob), w:size.w, h:size.h});
+      img = {...img, ref:id};
+    }
+    d.img = img;
+    if (old && (old.kind === 'photo' || old.kind === 'gen') && old.ref !== img?.ref && !state.dishes.some(x => x !== d && x.img?.ref === old.ref)) {
+      photoWrite('delete', old.ref).catch(() => {});
+      const m = media.get(old.ref);
+      if (m) { URL.revokeObjectURL(m.url); media.delete(old.ref); }
+    }
+    save();
+  }
+  async function importDishPhoto(file, id) {
+    const d = dishById(id);
+    if (!d || !file) return;
+    photoStatus('מכינים את התמונה…');
+    try {
+      const {blob, w, h} = await normalizePhoto(file);
+      await setDishPicture(d, {kind:'photo'}, blob, {w, h});
+      closeDialog(); refresh(); announce('התמונה של המנה נשמרה');
+    } catch { photoStatus(isHeic(file) ? 'תמונת HEIC לא נפתחת בדפדפן הזה (באפליקציה היא כן נפתחת)' : 'הקובץ לא נפתח כתמונה'); }
+  }
+  function recipeDialog(id) {
+    const d = dishById(id);
+    if (!d) return;
+    const r = d.recipe || {ingredients:[], steps:[], note:'', source:'', url:''};
+    openDialog(`<h2>המתכון של ${esc(d.name)}</h2>
+      <form data-form="recipe" data-dish="${d.id}">
+        <label class="dt-field"><span>מצרכים, אחד בכל שורה</span><textarea name="ingredients" rows="6" maxlength="6000" placeholder="2 ביצים&#10;כוס קמח">${esc(r.ingredients.join('\n'))}</textarea></label>
+        <label class="dt-field"><span>אופן ההכנה, שלב בכל שורה</span><textarea name="steps" rows="6" maxlength="12000" placeholder="מערבבים…&#10;אופים…">${esc(r.steps.join('\n'))}</textarea></label>
+        <label class="dt-field"><span>טיפ קטן</span><input type="text" name="note" value="${esc(r.note)}" maxlength="600"></label>
+        <label class="dt-field"><span>מאיפה המתכון?</span><input type="text" name="source" value="${esc(r.source)}" maxlength="120" placeholder="למשל: מהשף בשוק, או: של סבתא"></label>
+        <div class="dt-controls">${button('ביטול', 'close', 'secondary')}<button class="dt-button accent" type="submit">שמירה</button></div>
+        ${d.recipe ? `<div class="dt-controls">${button('מחיקת המתכון', 'recipedelete:' + d.id, 'secondary')}</div>` : ''}</form>`);
+  }
+  const splitLines = (v, max, each) => String(v || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, max).map(x => x.slice(0, each));
   /* ───────────── The book: spreads, bookmarks, committing a page ───────────── */
   const spreadBase = n => single ? n : n - (n % 2);
   const step = () => single ? 1 : 2;
@@ -1066,14 +1494,14 @@
     div.innerHTML = pageHTML(b) + (single ? '' : pageHTML(b + 1));
     return div;
   }
-  const chapterOf = n => chapters.reduce((a, c, i) => n >= c.start ? i : a, 0);
+  const sectionOf = n => Math.max(0, sections.findIndex(s => s.pages.includes(n)));
 
   const bookmarkNav = $('dt-chapters');
-  bookmarkNav.innerHTML = chapters.map((c, i) => `<button type="button" class="dt-bookmark" data-tone="${i}" data-action="goto:${c.start}" aria-label="פרק ${c.name}"><span>${c.name}</span></button>`).join('');
+  bookmarkNav.innerHTML = sections.map((s, i) => `<button type="button" class="dt-bookmark" data-tone="${i}" data-action="goto:${s.start}"><span>${s.name}</span></button>`).join('');
   const bookmarks = [...bookmarkNav.children];
 
   function updateChrome() {
-    const ch = chapterOf(cursor);
+    const ch = sectionOf(cursor);
     bookmarks.forEach((b, i) => { if (i === ch) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     // On a very short screen (phone held sideways) the tabs scroll; keep the current one in view.
     if (bookmarkNav.scrollHeight > bookmarkNav.clientHeight + 1) {
@@ -1083,13 +1511,13 @@
     refreshSaveState();
   }
   function pageStatus() {
-    const b = spreadBase(cursor), ch = chapters[chapterOf(cursor)].name;
+    const b = spreadBase(cursor), ch = sections[sectionOf(cursor)].name;
     $('dt-pagestatus').textContent = ch + ' · ' + (single ? `עמוד ${b + 1} מתוך ${PAGE_COUNT}` : `עמודים ${b + 1}–${b + 2} מתוך ${PAGE_COUNT}`);
   }
   function commitSpread(el) { $('dt-stage').replaceChildren(el); currentSpread = el; updateChrome(); mountMaps(); measureCards(); }
   const captureDraft = () => {
     const f = root.querySelector('#dt-note-form');
-    if (f) { state.draft = {text:f.elements.text.value, day:f.elements.day.value, type:f.elements.type.value}; save(); }
+    if (f) { state.draft = {text:f.elements.text.value, day:f.elements.day.value, type:f.elements.type.value, who:f.elements.who.value}; save(); }
   };
   /* Re-render in place (no page turn), keeping focus and scroll positions. */
   function refresh() {
@@ -1239,80 +1667,57 @@
     dialogReturn = null;
   }
 
-  /* ───────────── Route, map and places along the way ───────────── */
+  /* ───────────── Places: where we were, saved on a map. No navigation: a place is a memory with a pin. ───────────── */
   const Geo = window.DaytrippingGeo, MapKit = window.DaytrippingMap;
-  const ROUTE_CACHE = 'daytripping-route-v1';
-  let routeState = {sig:'', status:'none', data:null}, routeTimer = 0, routeCtl = null;
-  let selectedId = null, placing = null, live = null, liveWatch = null;
+  let selectedId = null, placing = null, here = null, hereState = '', hereJob = 0;
   let search = {q:'', status:'idle', results:[]}, searchCtl = null;
-  let suggest = {status:'idle', items:[], sig:'', mode:'now'}, suggestCtl = null;
-  let following = true, liveError = '', liveEta = null, etaJob = {at:0, lat:0, lon:0, id:'', ctl:null}, fixWaiters = [], livePauseTimer = 0;
-
-  const placedStops = () => state.stops.filter(Geo.placed);
-  const routeSig = () => placedStops().map(s => s.lat.toFixed(5) + ',' + s.lon.toFixed(5)).join('|');
-  const wantedCats = () => Object.keys(Geo.CATEGORIES).filter(k => state.prefs[k]);
-  const suggestSig = () => wantedCats().join(',') + '#' + (suggest.mode === 'now' ? 'r' + state.radius : 'd' + state.detour);
-  const nextPlacedStop = () => state.stops.slice(state.stage + 1).find(Geo.placed) || null;
-  const currentPlacedStop = () => {
-    const here = state.stops[state.stage];
-    return Geo.placed(here) ? here : (state.stops.slice(0, state.stage).reverse().find(Geo.placed) || placedStops()[0] || null);
-  };
-  const stopStateOf = i => i < state.stage ? 'past' : i === state.stage ? 'here' : 'next';
-  const onRoutePages = () => cursor === 4 || cursor === 5 || (!single && (spreadBase(cursor) === 4));
-  /* Re-render the visible pages after something asynchronous finished (never mid-turn). */
+  const chapterIndex = id => state.chapters.findIndex(c => c.id === id);
+  /* The places in the order of the journey: chapter by chapter, and in a chapter in the order they were saved. */
+  const orderedPlaces = () => state.places.map((p, i) => ({p, i})).sort((a, b) => (chapterIndex(a.p.chapter) - chapterIndex(b.p.chapter)) || (a.i - b.i)).map(x => x.p);
+  const mapKeys = () => currentSpread ? [...currentSpread.querySelectorAll('.dt-map[data-map]')].map(el => el.dataset.map) : [];
+  const mapInstances = () => mapKeys().map(k => MapKit && MapKit.instance(k)).filter(m => m && m.el.isConnected);
+  const invalidateMaps = () => mapInstances().forEach(m => m.invalidate());
+  /* Re-render the places page after something asynchronous finished (never mid-turn). */
   function rerender() {
     if (busy) { layoutDirty = true; return; }
-    if (onRoutePages()) refresh();
+    if (currentSpread?.querySelector(`[data-page="${P.places}"]`)) refresh();
   }
-  const mapInstances = () => ['route', 'suggest'].map(k => MapKit && MapKit.instance(k)).filter(m => m && m.el.isConnected);
-  const invalidateMaps = () => mapInstances().forEach(m => m.invalidate());
 
-  /* ── the data the maps draw ── */
+  /* ── the data the maps draw: the main map shows every place, a chapter's map only its own ── */
   function mapData(key) {
-    const route = routeState.data, pts = placedStops();
-    const shown = route || (pts.length > 1 ? Geo.straightRoute(pts) : null);
-    let passedIdx = null;
-    const here = state.stops[state.stage];
-    if (shown && Geo.placed(here)) { const j = pts.indexOf(here); if (j > 0 && shown.waypoints) passedIdx = shown.waypoints[j]; }
+    const main = key === 'places', only = key.startsWith('chapter:') ? key.slice(8) : null;
+    const list = orderedPlaces().filter(p => !only || p.chapter === only), line = list.filter(Geo.placed);
     return {
-      stops: state.stops.map((x, i) => ({id:x.id, n:i + 1, name:x.name, lat:x.lat, lon:x.lon, state:stopStateOf(i)})),
-      path: shown ? shown.path : null,
-      approx: !!(shown && shown.approx) || routeState.status === 'loading',
-      passedIdx,
-      suggestions: [...suggest.items.map(x => ({id:x.id, lat:x.lat, lon:x.lon, cat:x.cat, name:x.name, added:x.added})),
-        ...search.results.map((x, i) => ({id:'r' + i, lat:x.lat, lon:x.lon, cat:'search', name:x.name}))],
-      selectedId,
-      us: live ? {lat:live.lat, lon:live.lon, accuracy:live.accuracy, live:true} : null,
-      placing: key === 'route' && placing ? {label: placing.id ? `נגעו במפה כדי למקם את ״${(state.stops.find(x => x.id === placing.id) || {}).name || 'התחנה'}״` : 'נגעו במפה כדי להוסיף תחנה חדשה'} : null
+      stops: list.map((p, i) => ({id:p.id, n:i + 1, name:p.name, lat:p.lat, lon:p.lon, state:'next'})),
+      path: line.length > 1 ? line.map(p => [p.lat, p.lon]) : null,
+      approx: true, passedIdx: null,
+      suggestions: main ? search.results.map((x, i) => ({id:'r' + i, lat:x.lat, lon:x.lon, cat:'search', name:x.name})) : [],
+      selectedId: main ? selectedId : null,
+      us: main && here ? {lat:here.lat, lon:here.lon, accuracy:here.accuracy, live:true} : null,
+      placing: main && placing ? {label:placing.id ? `נגעו במפה כדי לסמן את ״${(state.places.find(x => x.id === placing.id) || {}).name || 'המקום'}״` : 'נגעו במפה במקום שרוצים לשמור'} : null
     };
   }
   function mountMaps() {
-    if (!MapKit) return;
+    if (!MapKit || !currentSpread) return;
     currentSpread.querySelectorAll('.dt-map[data-map]').forEach(slot => {
-      const key = slot.dataset.map;
+      const key = slot.dataset.map, main = key === 'places';
       MapKit.create(slot, {
-        key, label: key === 'route' ? 'מפת המסלול' : 'מפת ההצעות בדרך', data: () => mapData(key),
-        onPin: (id, kind) => select(id, {fromMap:true}),
-        onTap: placeAt, onCancelPlacing: cancelPlacing, onMove: moveStop,
-        onUserMove: () => { if (following && live) { following = false; paintLive(); invalidateMaps(); } },
-        controls: [{label:'המיקום שלנו', svg:icons.locate, onClick:locateControl, pressed:() => !!live && following}]
+        key, label:main ? 'מפת המקומות שלנו' : 'מפת הפרק', data:() => mapData(key),
+        onPin:main ? (id => select(id, {fromMap:true})) : null,
+        onTap:main ? placeAt : null, onCancelPlacing:cancelPlacing, onMove:main ? movePlace : null,
+        controls:main ? [{label:'המקום שלנו עכשיו', svg:icons.locate, onClick:() => locateOnce(), pressed:() => !!here}] : []
       });
     });
-    // the location starts by itself on the route pages once the family has allowed it, and rests elsewhere
-    const onMaps = !!currentSpread.querySelector('.dt-map[data-map]');
-    clearTimeout(livePauseTimer);
-    if (onMaps && state.prefs.live && liveWatch == null && !document.hidden) startLive({quiet:true});
-    else if (!onMaps && liveWatch != null) livePauseTimer = setTimeout(() => { if (!fixWaiters.length && !onRoutePages()) pauseLive(); }, 90000);
   }
 
-  /* ── selection: one highlight shared by the list rows, the suggestion cards and the map ── */
-  function lookup(id) {
-    return state.stops.find(x => x.id === id) || suggest.items.find(x => x.id === id) || (/^r\d+$/.test(id) ? search.results[Number(id.slice(1))] : null);
-  }
+  /* ── selection: one highlight shared by the list rows, the search results and the map ── */
+  const lookup = id => state.places.find(x => x.id === id) || (/^r\d+$/.test(id) ? search.results[Number(id.slice(1))] : null);
   function select(id, {fromMap = false} = {}) {
+    if (id === 'us') return;
     selectedId = selectedId === id && fromMap ? null : id;
-    root.querySelectorAll('[data-stop],[data-suggest],[data-result]').forEach(el => {
-      const mine = el.dataset.stop || el.dataset.suggest || el.dataset.result;
+    const rows = [...root.querySelectorAll('[data-stop],[data-result]')];
+    rows.forEach(el => {
+      const mine = el.dataset.stop || el.dataset.result;
       el.classList.toggle('selected', mine === selectedId);
       const tools = el.querySelector('.dt-stop-tools');
       if (tools) tools.hidden = mine !== selectedId;
@@ -1320,125 +1725,41 @@
     const item = selectedId && lookup(selectedId);
     if (item && Geo.placed(item)) {
       if (!fromMap) mapInstances().forEach(m => m.reveal(item.lat, item.lon));
-      else {
-        const row = [...root.querySelectorAll('[data-stop],[data-suggest],[data-result]')].find(el => (el.dataset.stop || el.dataset.suggest || el.dataset.result) === selectedId);
-        row?.scrollIntoView({block:'nearest', behavior:reduced.matches ? 'auto' : 'smooth'});
-      }
+      else rows.find(el => (el.dataset.stop || el.dataset.result) === selectedId)?.scrollIntoView({block:'nearest', behavior:reduced.matches ? 'auto' : 'smooth'});
     }
     invalidateMaps();
   }
 
-  /* ── driving route: ask the service, remember the answer, fall back to a straight line ── */
-  function readRouteCache(sig) {
-    try { const c = JSON.parse(localStorage.getItem(ROUTE_CACHE) || 'null'); return c && c.sig === sig ? c.data : null; } catch { return null; }
+  /* ── saving places ── */
+  function addPlace(info) {
+    const p = {id:uid(), name:String(info.name || 'מקום').slice(0, 150), note:String(info.note || '').slice(0, 300), chapter:validChapter(info.chapter || state.albumDay)};
+    if (Geo.placed(info)) { p.lat = info.lat; p.lon = info.lon; }
+    state.places.push(p);
+    save(); rerender();
+    return p;
   }
-  function writeRouteCache(sig, data) {
-    try {
-      const path = Geo.thin(data.path, 500);
-      localStorage.setItem(ROUTE_CACHE, JSON.stringify({sig, data:{...data, path, waypoints:Geo.locateWaypoints(path, placedStops())}}));
-    } catch { /* the cache is a courtesy */ }
-  }
-  function legFor(i) {
-    const pts = placedStops(), a = state.stops[i], b = state.stops[i + 1];
-    const j = pts.indexOf(a);
-    if (j < 0 || pts[j + 1] !== b || !routeState.data || !routeState.data.legs[j]) return '';
-    const leg = routeState.data.legs[j];
-    return (routeState.data.approx ? 'בקו ישר, בערך ' : '') + Geo.km(leg.distance) + ' · ' + Geo.minutes(leg.duration);
-  }
-  function legText(id) {
-    const i = state.stops.findIndex(x => x.id === id);
-    const text = i < 0 ? '' : legFor(i);
-    return text ? '↓ ' + text : '';
-  }
-  function routeSummaryHTML() {
-    const r = routeState.data, pts = placedStops(), unplaced = state.stops.length - pts.length;
-    let text;
-    if (pts.length < 2) text = 'סמנו לפחות שתי תחנות במפה כדי לחשב מסלול.';
-    else if (routeState.status === 'loading' && !r) text = 'מחשבים מסלול נסיעה…';
-    else if (r && !r.approx) text = `<b>${Geo.km(r.distance)}</b> · כ־<b>${Geo.minutes(r.duration)}</b> נסיעה בין התחנות המסומנות`;
-    else if (r) text = `בקו ישר, הערכה בלבד: כ־<b>${Geo.km(r.distance)}</b> · <b>${Geo.minutes(r.duration)}</b>. שירות המסלולים לא זמין כרגע.`;
-    else text = 'מחשבים מסלול נסיעה…';
-    if (unplaced) text += unplaced === 1 ? ' · תחנה אחת עוד לא סומנה במפה' : ` · ${unplaced} תחנות עוד לא סומנו במפה`;
-    return text;
-  }
-  function paintRoute() {
-    root.querySelectorAll('[data-route-summary]').forEach(el => { el.innerHTML = routeSummaryHTML(); });
-    root.querySelectorAll('[data-leg]').forEach(el => { el.textContent = legText(el.dataset.leg); });
-    mapInstances().forEach(m => m.refit());
-  }
-  function scheduleRoute(delay = 450) {
-    const pts = placedStops(), sig = routeSig();
-    clearTimeout(routeTimer);
-    if (routeCtl) { routeCtl.abort(); routeCtl = null; }
-    if (pts.length < 2) { routeState = {sig, status:'none', data:null}; paintRoute(); return; }
-    if (sig === routeState.sig && routeState.data && !routeState.data.approx) return;
-    const cached = readRouteCache(sig);
-    if (cached) { routeState = {sig, status:'ok', data:cached}; paintRoute(); return; }
-    routeState = {sig, status:'loading', data:null};
-    paintRoute();
-    routeTimer = setTimeout(async () => {
-      const ctl = routeCtl = new AbortController();
-      let data, status = 'ok';
-      try { data = await Geo.route(pts, {signal:ctl.signal}); }
-      catch { if (ctl.signal.aborted) return; data = Geo.straightRoute(pts); status = 'approx'; }
-      if (routeCtl === ctl) routeCtl = null;
-      if (routeSig() !== sig) return;
-      routeState = {sig, status, data};
-      if (status === 'ok') writeRouteCache(sig, data);
-      paintRoute();
-    }, delay);
-  }
-
-  /* ── editing the stops ── */
-  const indexOfStop = id => state.stops.findIndex(x => x.id === id);
-  function stageStopId() { return state.stops[state.stage] && state.stops[state.stage].id; }
-  function keepStage(id) { const i = indexOfStop(id); state.stage = i < 0 ? Math.min(state.stage, state.stops.length - 1) : i; }
-
-  function addStop(info) {
-    const stop = {id:uid(), name:info.name, note:info.note || ''};
-    if (Geo.placed(info)) { stop.lat = info.lat; stop.lon = info.lon; }
-    const pts = placedStops(), keep = stageStopId();
-    if (Geo.placed(stop) && pts.length) {
-      const k = Geo.cheapestInsert(pts, stop);
-      if (k >= pts.length) state.stops.push(stop); else state.stops.splice(state.stops.indexOf(pts[k - 1]) + 1, 0, stop);
-    } else state.stops.push(stop);
-    keepStage(keep);
-    save(); scheduleRoute(); rerender();
-    return stop;
-  }
-  function removeStop(id) {
-    if (state.stops.length < 2) { announce('צריכה להישאר לפחות תחנה אחת במסלול'); return false; }
-    const keep = stageStopId(), i = indexOfStop(id);
-    if (i < 0) return false;
-    state.stops.splice(i, 1);
-    if (id === keep) state.stage = Math.min(i, state.stops.length - 1); else keepStage(keep);
+  function removePlace(id) {
+    const i = state.places.findIndex(x => x.id === id);
+    if (i < 0) return null;
+    const [p] = state.places.splice(i, 1);
     if (selectedId === id) selectedId = null;
-    save(); scheduleRoute(); rerender();
-    return true;
+    save(); rerender();
+    return p;
   }
-  function moveStopBy(id, delta) {
-    const i = indexOfStop(id), j = i + delta;
-    if (i < 0 || j < 0 || j >= state.stops.length) return;
-    const keep = stageStopId();
-    [state.stops[i], state.stops[j]] = [state.stops[j], state.stops[i]];
-    keepStage(keep);
-    save(); scheduleRoute(); rerender();
-    currentSpread.querySelector(`[data-stop="${CSS.escape(id)}"] [data-action="${delta < 0 ? 'stopup' : 'stopdown'}:${CSS.escape(id)}"]`)?.focus({preventScroll:true});
-  }
-  function moveStop(id, lat, lon, final) {                   // a pin dragged on the map
-    const s = state.stops.find(x => x.id === id);
-    if (!s) return;
-    s.lat = lat; s.lon = lon;
+  function movePlace(id, lat, lon, final) {                  // a pin dragged on the map
+    const p = state.places.find(x => x.id === id);
+    if (!p) return;
+    p.lat = lat; p.lon = lon;
     invalidateMaps();
-    if (final) { save(); scheduleRoute(); announce(`״${s.name}״ הוזזה במפה`); }
+    if (final) { save(); announce(`״${p.name}״ הוזז במפה`); }
   }
   function startPlacing(id) {
     placing = {id};
     closeDialog();
-    const target = id && state.stops.find(x => x.id === id);
+    const target = id && state.places.find(x => x.id === id);
     if (target && Geo.placed(target)) mapInstances().forEach(m => m.reveal(target.lat, target.lon));
     invalidateMaps();
-    announce(id ? 'נגעו במקום במפה כדי למקם את התחנה' : 'נגעו במקום במפה כדי להוסיף תחנה');
+    announce(id ? 'נגעו במפה במקום הנכון' : 'נגעו במפה במקום שרוצים לשמור');
   }
   function cancelPlacing() { placing = null; invalidateMaps(); }
   async function placeAt(lat, lon) {
@@ -1446,33 +1767,38 @@
     const {id} = placing;
     placing = null;
     if (id) {
-      const s = state.stops.find(x => x.id === id);
-      if (!s) return;
-      s.lat = lat; s.lon = lon;
-      selectedId = id;
-      save(); scheduleRoute(); rerender(); announce(`״${s.name}״ סומנה במפה`);
-    } else {
-      const stop = addStop({name:'תחנה חדשה', note:'סומנה במפה', lat, lon});
-      selectedId = stop.id;
-      announce('תחנה חדשה נוספה למסלול');
-      try {
-        const name = await Geo.reverse(lat, lon);
-        const now = state.stops.find(x => x.id === stop.id);
-        if (name && now && now.name === 'תחנה חדשה') { now.name = name; save(); rerender(); }
-      } catch { /* the name stays editable */ }
+      const p = state.places.find(x => x.id === id);
+      if (!p) return;
+      p.lat = lat; p.lon = lon; selectedId = id;
+      save(); rerender(); announce(`״${p.name}״ סומן במפה`);
+      return;
     }
+    const p = addPlace({name:'מקום חדש', lat, lon});
+    selectedId = p.id;
+    rerender();
+    announce('המקום נשמר. אפשר לתת לו שם.');
+    nameFromMap(p);
   }
-  function editStopDialog(id) {
-    const s = state.stops.find(x => x.id === id);
-    if (!s) return;
-    openDialog(`<h2>עריכת תחנה ${indexOfStop(id) + 1}</h2>
-      <form data-form="editstop" data-stop="${s.id}">
-        <label class="dt-field"><span>שם התחנה</span><input type="text" name="name" value="${esc(s.name)}" required maxlength="150"></label>
-        <label class="dt-field"><span>הערה קטנה</span><input type="text" name="note" value="${esc(s.note)}" maxlength="200"></label>
-        <p class="dt-small">${Geo.placed(s) ? 'התחנה מסומנת במפה. אפשר גם לגרור אותה במפה אחרי שבוחרים בה.' : 'התחנה עוד לא סומנה במפה, ולכן היא לא נכללת בחישוב המסלול.'}</p>
-        <div class="dt-controls"><button class="dt-button" type="submit">שמירה</button>${button(Geo.placed(s) ? 'הזזה במפה' : 'סימון במפה', 'stopplace:' + s.id, 'secondary')}</div>
-        <div class="dt-controls">${state.stops.length > 1 ? button('הסרת התחנה', 'stopremove:' + s.id, 'secondary') : ''}${button('ביטול', 'close', 'secondary')}</div>${state.stops.length > 1 ? '' : '<p class="dt-small">זו התחנה היחידה במסלול, ולכן אי אפשר להסיר אותה.</p>'}
-      </form>`);
+  /* A place saved from the map (or from "where we are now") gets the name the map knows for it, if it still has its first name. */
+  async function nameFromMap(p) {
+    const first = p.name;
+    try {
+      const name = await Geo.reverse(p.lat, p.lon);
+      const now = state.places.find(x => x.id === p.id);
+      if (name && now && now.name === first) { now.name = name.slice(0, 150); save(); rerender(); }
+    } catch { /* the name stays editable */ }
+  }
+  function placeDialog(id) {
+    const p = state.places.find(x => x.id === id);
+    if (!p) return;
+    openDialog(`<h2>עריכת מקום</h2>
+      <form data-form="place" data-place="${p.id}">
+        <label class="dt-field"><span>שם המקום</span><input type="text" name="name" value="${esc(p.name)}" required maxlength="150"></label>
+        <label class="dt-field"><span>מה היה שם?</span><input type="text" name="note" value="${esc(p.note)}" maxlength="300" placeholder="למשל: הכי טעים בטיול"></label>
+        <label class="dt-field"><span>באיזה פרק?</span>${selectChapter(p.chapter, 'name="chapter"')}</label>
+        <p class="dt-small">${Geo.placed(p) ? 'המקום מסומן במפה. אחרי שבוחרים בו אפשר גם לגרור אותו במפה.' : 'המקום עוד לא סומן במפה.'}</p>
+        <div class="dt-controls"><button class="dt-button accent" type="submit">שמירה</button>${button(Geo.placed(p) ? 'הזזה במפה' : 'סימון במפה', 'placeput:' + p.id, 'secondary')}</div>
+        <div class="dt-controls">${button('הסרת המקום', 'placeremove:' + p.id, 'secondary')}${button('ביטול', 'close', 'secondary')}</div></form>`);
   }
 
   /* ── place search (one request per tap) ── */
@@ -1482,8 +1808,8 @@
     search = {q, status:'busy', results:[]}; selectedId = null;
     rerender();
     try {
-      const near = placedStops()[Math.min(state.stage, placedStops().length - 1)] || null;
-      const results = await Geo.search(q, {near, signal:ctl.signal});
+      const pts = orderedPlaces().filter(Geo.placed);
+      const results = await Geo.search(q, {near:here || pts[pts.length - 1] || null, signal:ctl.signal});
       if (searchCtl !== ctl) return;
       search = {q, status:'done', results};
     } catch {
@@ -1496,229 +1822,62 @@
     currentSpread.querySelector('.dt-result')?.scrollIntoView({block:'nearest'});
   }
 
-  /* ── places: near us now, or along what is left of the route ── */
-  function paintSuggest() {
-    root.querySelectorAll('[data-suggest-block]').forEach(el => { el.innerHTML = suggestBlock(); });
-  }
-  const NEAR_CACHE = 'daytripping-near-v1';
-  function stepText(st) {
-    if (st.source === 'overpass') return st.endpoint === Geo.OVERPASS[0] ? 'שואלים את שרת המקומות של OpenStreetMap…' : 'השרת הראשי לא ענה, מנסים שרת נוסף…';
-    if (st.source === 'nominatim') return `השרתים עמוסים, אז מחפשים בדרך איטית יותר… (${st.step})`;
-    return 'מחפשים…';
-  }
-  function showStep(ctl, text) {
-    if (suggestCtl !== ctl) return;
-    suggest.step = text;
-    root.querySelectorAll('[data-suggest-status]').forEach(el => { el.textContent = text; });
-  }
-  function writeNearCache(sg) {
-    try {
-      localStorage.setItem(NEAR_CACHE, JSON.stringify({at:sg.at, origin:{lat:+sg.origin.lat.toFixed(3), lon:+sg.origin.lon.toFixed(3)}, cats:wantedCats(), radius:state.radius, items:sg.items, source:sg.source}));
-    } catch { /* a courtesy for offline moments */ }
-  }
-  function readNearCache(origin, cats) {
-    try {
-      const c = JSON.parse(localStorage.getItem(NEAR_CACHE) || 'null');
-      if (!c || Date.now() - c.at > 86400000 || !cats.every(k => c.cats.includes(k))) return null;
-      if (Geo.haversine([c.origin.lat, c.origin.lon], [origin.lat, origin.lon]) > 3000) return null;
-      const items = c.items.filter(x => cats.includes(x.cat)).map(x => ({...x, off:Geo.haversine([origin.lat, origin.lon], [x.lat, x.lon]), added:false})).sort((a, b) => a.off - b.off);
-      return {items, at:c.at, source:c.source};
-    } catch { return null; }
-  }
-  /* The part of the route still ahead: from where we are (or the current stop) to the end. */
-  function pathAhead() {
-    const pts = placedStops(), r = routeState.data;
-    const full = r && !r.approx ? r.path : pts.map(x => [x.lat, x.lon]);
-    if (full.length < 2) return full;
-    let from = 0;
-    if (live) from = Geo.nearestOnPath(full, [live.lat, live.lon]).index;
-    else if (r && r.waypoints) { const j = pts.indexOf(state.stops[state.stage]); if (j > 0) from = r.waypoints[j] || 0; }
-    const rest = full.slice(from);
-    return rest.length > 1 ? rest : full;
-  }
-  function finishSuggest(ctl) {
-    suggestCtl = null;
-    rerender();
-    const pts = suggest.items.slice(0, 14);
-    if (pts.length) mapInstances().forEach(m => m.fitTo(suggest.mode === 'now' && suggest.origin ? [suggest.origin, ...pts] : pts));
-    currentSpread.querySelector('.dt-near-from, .dt-warn')?.scrollIntoView({block:'nearest', behavior:reduced.matches ? 'auto' : 'smooth'});
-    const n = suggest.items.length;
-    announce(suggest.status === 'done' ? (n ? `נמצאו ${n} מקומות ${suggest.mode === 'now' ? 'בסביבה' : 'לאורך המסלול'}` : 'לא נמצאו מקומות בטווח הזה') : 'החיפוש לא הצליח כרגע');
-  }
-  async function runNearNow() {
-    const cats = wantedCats();
-    if (!cats.length) { announce('בחרו לפחות סוג אחד של מקום'); return; }
-    if (suggestCtl) suggestCtl.abort();
-    const ctl = suggestCtl = new AbortController();
-    suggest = {status:'busy', items:[], sig:'', mode:'now', step:'מאתרים את המיקום שלנו…'};
-    suggest.sig = suggestSig(); selectedId = null;
-    rerender();
-    let origin = null;
-    try {
-      const fix = await waitForFix(20000);
-      origin = {lat:fix.lat, lon:fix.lon, label:'המיקום שלנו', accuracy:fix.accuracy};
-    } catch (reason) {
-      const here = currentPlacedStop();
-      if (here) origin = {lat:here.lat, lon:here.lon, label:`התחנה ״${here.name}״`, fallback:String(reason || 'none')};
-    }
-    if (suggestCtl !== ctl) return;
-    if (!origin) { suggest = {...suggest, status:'error', error:'nolocation'}; finishSuggest(ctl); return; }
-    suggest.origin = origin;
-    showStep(ctl, 'מחפשים מקומות בסביבה…');
-    try {
-      const r = await Geo.nearby({point:origin, categories:cats, radius:state.radius * 1000, signal:ctl.signal, perCategory:8, onStep:st => showStep(ctl, stepText(st))});
-      if (suggestCtl !== ctl) return;
-      suggest = {status:'done', items:r.items.map(x => ({...x, added:false})), sig:suggest.sig, mode:'now', origin, source:r.source, at:Date.now()};
-      writeNearCache(suggest);
-    } catch {
-      if (suggestCtl !== ctl) return;
-      const cached = readNearCache(origin, cats);
-      suggest = cached ? {status:'done', items:cached.items, sig:suggest.sig, mode:'now', origin, source:cached.source, at:cached.at, cached:true}
-        : {status:'error', items:[], sig:suggest.sig, mode:'now', origin, error:'service'};
-    }
-    finishSuggest(ctl);
-  }
-  async function runSuggest() {
-    const cats = wantedCats(), pts = placedStops();
-    if (!cats.length) { announce('בחרו לפחות סוג אחד של מקום'); return; }
-    if (!pts.length) { announce('סמנו קודם תחנה אחת לפחות במפה'); return; }
-    if (suggestCtl) suggestCtl.abort();
-    const ctl = suggestCtl = new AbortController();
-    suggest = {status:'busy', items:[], sig:'', mode:'route', step:'מחפשים לאורך המסלול…'};
-    suggest.sig = suggestSig(); selectedId = null;
-    rerender();
-    try {
-      const path = pathAhead();
-      const radius = Math.max(1000, Math.min(9000, state.detour * 300));
-      const r = await Geo.nearby({path:path.length > 1 ? path : null, point:currentPlacedStop() || pts[0], categories:cats, radius, signal:ctl.signal, perCategory:6, onStep:st => showStep(ctl, stepText(st))});
-      if (suggestCtl !== ctl) return;
-      suggest = {status:'done', items:r.items.map(x => ({...x, added:false})), sig:suggest.sig, mode:'route', source:r.source, at:Date.now()};
-    } catch {
-      if (suggestCtl !== ctl) return;
-      suggest = {status:'error', items:[], sig:suggest.sig, mode:'route', error:'service'};
-    }
-    finishSuggest(ctl);
-  }
-
-  /* ── "us", live: the phone's location on both maps and in the plans. Kept in memory only (never saved);
-     it leaves the phone only as the starting point of a search or a route the family asks for. ── */
+  /* ── "where we are now": one reading of the phone's location, to save it as a place. Nothing follows us; the
+     reading stays in memory only, and leaves the phone only as the point a search or a place name is asked about. ── */
   const nativeLocation = () => { try { const app = nativeApp(); return app && app.locationStatus ? JSON.parse(app.locationStatus()) : null; } catch { return null; } };
-  function settleWaiters(fix, reason) {
-    const list = fixWaiters; fixWaiters = [];
-    list.forEach(w => { clearTimeout(w.timer); if (fix) w.resolve(fix); else w.reject(reason); });
-  }
-  function waitForFix(ms) {
-    if (live && Date.now() - live.at < 120000) return Promise.resolve(live);
-    if (!navigator.geolocation) return Promise.reject('unsupported');
-    return new Promise((resolve, reject) => {
-      const w = {resolve, reject};
-      w.timer = setTimeout(() => { fixWaiters = fixWaiters.filter(x => x !== w); reject(liveError || 'timeout'); }, ms);
-      fixWaiters.push(w);
-      startLive({quiet:true});
-    });
-  }
-  function pauseLive() {
-    if (liveWatch != null) navigator.geolocation.clearWatch(liveWatch);
-    liveWatch = null;
-  }
-  function startLive({quiet = false} = {}) {
-    if (liveWatch != null) return;
-    if (!navigator.geolocation) { liveError = 'unsupported'; paintLive(); settleWaiters(null, 'unsupported'); return; }
-    const phone = nativeLocation();
-    if (phone && phone.enabled === false) { liveError = 'off'; paintLive(); settleWaiters(null, 'off'); return; }
-    liveError = '';
-    let first = !live;
-    if (!quiet) announce('מאתרים את המיקום שלנו…');
-    liveWatch = navigator.geolocation.watchPosition(pos => {
-      const c = pos.coords;
-      live = {lat:c.latitude, lon:c.longitude, accuracy:c.accuracy || 0, at:Date.now()};
-      liveError = '';
-      if (!state.prefs.live) { state.prefs.live = true; save(); }
-      if (first) {
-        first = false; following = true;
-        mapInstances().forEach(m => m.focus(live.lat, live.lon, Math.max(13, Math.min(15, m.view ? m.view.zoom : 13))));
-        if (!quiet) announce('המיקום שלנו מסומן במפה');
-      } else if (following) mapInstances().forEach(m => m.reveal(live.lat, live.lon));
-      updateEta();
-      invalidateMaps(); paintLive();
-      settleWaiters(live);
-    }, err => {
-      if (err.code === 1) {
-        pauseLive(); liveError = 'denied';
-        if (state.prefs.live) { state.prefs.live = false; save(); }
-        settleWaiters(null, 'denied');
-      } else {
-        const phoneNow = nativeLocation();
-        liveError = phoneNow && phoneNow.enabled === false ? 'off' : (err.code === 3 ? 'timeout' : 'unavailable');
-        if (liveError === 'off') { pauseLive(); settleWaiters(null, 'off'); }
-      }
-      paintLive();
-    }, {enableHighAccuracy:true, maximumAge:15000, timeout:30000});
-    paintLive();
-  }
-  function stopLive(message) {
-    pauseLive();
-    live = null; liveEta = null; liveError = ''; following = true;
-    if (state.prefs.live) { state.prefs.live = false; save(); }
-    settleWaiters(null, 'stopped');
-    invalidateMaps(); paintLive();
-    if (message) announce(message);
-  }
-  /* The location button on the maps: start; when the map has wandered off, come back to us; otherwise stop. */
-  function locateControl() {
-    if (live && liveWatch != null) {
-      if (!following) { following = true; mapInstances().forEach(m => m.focus(live.lat, live.lon)); invalidateMaps(); paintLive(); return; }
-      stopLive('הפסקנו להציג את המיקום'); return;
-    }
-    liveError = ''; following = true;
-    startLive();
-  }
-  /* Driving time from where we are to the next stop: asked again after a kilometre or three minutes. */
-  function updateEta() {
-    const next = nextPlacedStop();
-    if (!live || !next) { liveEta = null; return; }
-    const moved = etaJob.lat ? Geo.haversine([etaJob.lat, etaJob.lon], [live.lat, live.lon]) : Infinity;
-    if (etaJob.ctl || (etaJob.id === next.id && moved < 1000 && Date.now() - etaJob.at < 180000)) return;
-    const ctl = new AbortController();
-    etaJob = {at:Date.now(), lat:live.lat, lon:live.lon, id:next.id, ctl};
-    Geo.route([{lat:live.lat, lon:live.lon}, next], {signal:ctl.signal})
-      .then(r => { liveEta = {id:next.id, distance:r.distance, duration:r.duration}; })
-      .catch(() => { if (liveEta && liveEta.id !== next.id) liveEta = null; })
-      .finally(() => { if (etaJob.ctl === ctl) etaJob.ctl = null; paintLive(); });
-  }
   const roundAccuracy = a => a < 100 ? Math.max(5, Math.round(a / 10) * 10) : Math.round(a / 50) * 50;
-  function liveHTML() {
-    const app = nativeApp();
-    if (live) {
-      const next = nextPlacedStop(), lines = [`<b>${usIcon} המיקום שלנו מוצג במפה</b> <span class="dt-small">דיוק כ־${Geo.km(roundAccuracy(live.accuracy))}${following ? '' : ' · המפה לא עוקבת כרגע'}</span>`];
-      let extra = '';
-      if (next) {
-        const air = Geo.haversine([live.lat, live.lon], [next.lat, next.lon]);
-        if (air < Math.max(350, Math.min(1000, live.accuracy))) { lines.push(`<span class="dt-arrive">נראה שהגענו ל״${esc(next.name)}״.</span>`); extra = button('כן, הגענו', 'arrived:' + next.id, 'accent'); }
-        else {
-          const eta = liveEta && liveEta.id === next.id ? liveEta : null;
-          lines.push(`עד ״${esc(next.name)}״: ${eta ? `<b>${Geo.km(eta.distance)}</b> · כ־<b>${Geo.minutes(eta.duration)}</b> נסיעה` : `${Geo.km(air)} בקו ישר`}`);
-        }
-      }
-      return `<div class="dt-live on">${lines.map(l => `<p>${l}</p>`).join('')}<div class="dt-controls">${extra}${following ? '' : button('חזרה למיקום שלנו', 'follow', 'secondary')}${button('הסתרת המיקום', 'locateoff', 'secondary')}</div></div>`;
-    }
-    if (liveWatch != null) return `<div class="dt-live wait"><p role="status">${liveError === 'timeout' || liveError === 'unavailable' ? 'מחפשים קליטת מיקום… בשטח פתוח זה מהיר יותר.' : 'מאתרים את המיקום שלנו…' + (app ? ' בפעם הראשונה הטלפון ישאל אם לאשר.' : '')}</p></div>`;
-    if (liveError === 'denied') return `<div class="dt-live err"><p><b>אין אישור למיקום.</b> ${app ? 'אפשר לאשר בהגדרות האפליקציה: הרשאות ← מיקום ← לאשר בזמן השימוש.' : 'אפשר לאשר מיקום בהגדרות האתר בדפדפן.'}</p><div class="dt-controls">${app && app.openAppSettings ? button('פתיחת ההגדרות', 'opensettings', 'secondary') : ''}${button('לנסות שוב', 'locate', 'secondary')}</div></div>`;
-    if (liveError === 'off') return `<div class="dt-live err"><p><b>המיקום כבוי בטלפון.</b> צריך להדליק אותו כדי שהמפה תדע איפה אנחנו.</p><div class="dt-controls">${app && app.openLocationSettings ? button('הדלקת המיקום', 'openlocation', 'secondary') : ''}${button('לנסות שוב', 'locate', 'secondary')}</div></div>`;
-    if (liveError === 'unsupported') return '<div class="dt-live err"><p>המכשיר הזה לא מאפשר לאתר מיקום.</p></div>';
-    return `<div class="dt-live"><div class="dt-controls">${button('להציג את המיקום שלנו', 'locate', 'secondary')}</div><p class="dt-small">כשמאשרים, המפה עוקבת אחרינו, מראה כמה נשאר לתחנה הבאה ומוצאת מקומות לידנו. המיקום לא נשמר.</p></div>`;
+  function locateOnce() {
+    if (hereState === 'busy') return;
+    if (!navigator.geolocation) { hereState = 'unsupported'; paintHere(); return; }
+    const phone = nativeLocation();
+    if (phone && phone.enabled === false) { hereState = 'off'; paintHere(); return; }
+    const job = ++hereJob;
+    hereState = 'busy'; paintHere();
+    navigator.geolocation.getCurrentPosition(pos => {
+      if (job !== hereJob) return;
+      const c = pos.coords;
+      here = {lat:c.latitude, lon:c.longitude, accuracy:c.accuracy || 0, at:Date.now()};
+      hereState = '';
+      mapInstances().forEach(m => m.focus(here.lat, here.lon, Math.max(13, Math.min(16, m.view ? m.view.zoom : 14))));
+      invalidateMaps(); paintHere();
+      announce('מצאנו איפה אנחנו. אפשר לשמור את המקום.');
+    }, err => {
+      if (job !== hereJob) return;
+      const phoneNow = nativeLocation();
+      hereState = err.code === 1 ? 'denied' : phoneNow && phoneNow.enabled === false ? 'off' : err.code === 3 ? 'timeout' : 'unavailable';
+      paintHere();
+    }, {enableHighAccuracy:true, timeout:25000, maximumAge:60000});
   }
-  /* Repaint the live blocks only when their words changed, and keep the keyboard focus where it was. */
-  function paintLive() {
-    const html = liveHTML();
-    root.querySelectorAll('[data-live-status]').forEach(el => {
+  function forgetHere() { hereJob++; here = null; hereState = ''; invalidateMaps(); paintHere(); }
+  function saveHere() {
+    if (!here) return;
+    const p = addPlace({name:'כאן', note:'', lat:here.lat, lon:here.lon});
+    selectedId = p.id;
+    here = null; hereState = '';
+    rerender();
+    announce('המקום נשמר בפרק ״' + chapterTitle(p.chapter) + '״');
+    nameFromMap(p);
+  }
+  function hereHTML() {
+    const app = nativeApp();
+    if (here) return `<div class="dt-live on"><p><b>מצאנו איפה אנחנו</b> <span class="dt-small">בדיוק של כ־${Geo.km(roundAccuracy(here.accuracy))}</span></p><div class="dt-controls">${button('לשמור כמקום בפרק', 'heresave', 'accent')}${button('הסתרה', 'herehide', 'secondary')}</div></div>`;
+    if (hereState === 'busy') return `<div class="dt-live wait"><p role="status">מאתרים את המקום שלנו…${app ? ' בפעם הראשונה הטלפון ישאל אם לאשר.' : ''}</p></div>`;
+    if (hereState === 'denied') return `<div class="dt-live err"><p><b>אין אישור למיקום.</b> ${app ? 'אפשר לאשר בהגדרות האפליקציה: הרשאות ← מיקום ← לאשר בזמן השימוש.' : 'אפשר לאשר מיקום בהגדרות האתר בדפדפן.'}</p><div class="dt-controls">${app && app.openAppSettings ? button('פתיחת ההגדרות', 'opensettings', 'secondary') : ''}${button('לנסות שוב', 'locate', 'secondary')}</div></div>`;
+    if (hereState === 'off') return `<div class="dt-live err"><p><b>המיקום כבוי בטלפון.</b> צריך להדליק אותו כדי לדעת איפה אנחנו.</p><div class="dt-controls">${app && app.openLocationSettings ? button('הדלקת המיקום', 'openlocation', 'secondary') : ''}${button('לנסות שוב', 'locate', 'secondary')}</div></div>`;
+    if (hereState === 'unsupported') return '<div class="dt-live err"><p>המכשיר הזה לא מאפשר לאתר מיקום.</p></div>';
+    if (hereState === 'timeout' || hereState === 'unavailable') return `<div class="dt-live err"><p>לא הצלחנו לקבל מיקום כרגע. בשטח פתוח זה מהיר יותר.</p><div class="dt-controls">${button('לנסות שוב', 'locate', 'secondary')}</div></div>`;
+    return `<div class="dt-live"><div class="dt-controls">${button('המקום שלנו עכשיו', 'locate', 'secondary')}</div><p class="dt-small">מוצאים פעם אחת איפה אנחנו, כדי לשמור את המקום בספר. המיקום לא נשמר אם לא שומרים, ואף אחד לא עוקב.</p></div>`;
+  }
+  /* Repaint the "where we are" block only when its words changed, and keep the keyboard focus where it was. */
+  function paintHere() {
+    const html = hereHTML();
+    root.querySelectorAll('[data-here]').forEach(el => {
       if (el._html === html) return;
       const focused = el.contains(document.activeElement) ? document.activeElement.dataset.action : null;
       el.innerHTML = html; el._html = html;
       if (focused) el.querySelector(`[data-action="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
     });
   }
-
   /* ───────────── Photos (IndexedDB, with an honest session-only fallback) ───────────── */
   async function openDB() {
     if (dbPromise) return dbPromise;
@@ -1730,6 +1889,9 @@
     });
     return dbPromise;
   }
+  /* What is kept on the device for a picture (the in-memory copy adds its address and whether it was kept). Every
+     record says which book it belongs to (none: the first book) and what it is: an album photo, or a dish's picture. */
+  const photoRecord = p => ({id:p.id, book:p.book || BOOK_ID, kind:p.kind || 'photo', day:p.day, file:p.file, name:p.name, w:p.w, h:p.h, added:p.added});
   async function photoWrite(action, value) {
     const db = await openDB();
     return new Promise((resolve, reject) => {
@@ -1755,13 +1917,15 @@
         req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
       });
       // photos kept before 2.1 have no size on record; the album lays pages out by shape, so measure them once
-      for (const rec of data.filter(r => r.file && !(r.w > 0 && r.h > 0))) {
+      for (const rec of data.filter(r => r.file && !(r.w > 0 && r.h > 0) && (r.book || FIRST_BOOK) === BOOK_ID)) {
         const size = await photoSize(rec.file);
         if (size) { rec.w = size.w; rec.h = size.h; photoWrite('put', rec).catch(() => {}); }
       }
-      photos = data.map(p => ({...p, persisted:true, url:URL.createObjectURL(p.file)}));
+      const mine = data.filter(r => r.file && (r.book || FIRST_BOOK) === BOOK_ID);
+      photos = mine.filter(r => (r.kind || 'photo') === 'photo').map(p => ({...p, persisted:true, url:URL.createObjectURL(p.file)}));
+      mine.filter(r => r.kind === 'dish').forEach(r => media.set(r.id, {url:URL.createObjectURL(r.file), w:r.w, h:r.h}));
       photosReady = true;
-      if (busy) layoutDirty = true; else if (cursor >= 14 && cursor <= 17) refresh();
+      if (busy) layoutDirty = true; else refresh();
     } catch { photosReady = true; /* no IndexedDB here: photos stay session-only */ }
     pullNativePhotos();
   }
@@ -1795,7 +1959,7 @@
   /* Keeps one photo: on the device (IndexedDB) when possible, otherwise for this visit only. */
   let askedPersist = false;
   async function addPhoto({id, day, blob, name, w, h}) {
-    const p = {id, day, file:blob, name:name || 'photo.jpg', w, h, added:Date.now()};
+    const p = {id, book:BOOK_ID, kind:'photo', day, file:blob, name:name || 'photo.jpg', w, h, added:Date.now()};
     let persisted = true;
     try { await photoWrite('put', p); } catch { persisted = false; }
     if (persisted && !askedPersist && navigator.storage && navigator.storage.persist) { askedPersist = true; navigator.storage.persist().catch(() => {}); }
@@ -1808,7 +1972,7 @@
   const photoCountText = n => n === 1 ? 'תמונה אחת נוספה' : `${n} תמונות נוספו`;
   function photosArrived(day, added, temporary, notes) {
     if (busy) layoutDirty = true; else refresh();
-    const where = added ? ` לאלבום של יום ${day}` : '';
+    const where = added ? ` לפרק ״${chapterTitle(day)}״` : '';
     const text = (added ? photoCountText(added) + where + (temporary ? ' · זמניות עד סגירת הדף' : '') : 'לא נוספו תמונות') + notes.map(x => ' · ' + x).join('');
     photoStatus(text);
     announce(text);
@@ -1845,7 +2009,7 @@
     if (!app || !photosReady) return;
     if (nativePulling) { nativeAgain = true; return; }
     nativePulling = true;
-    let added = 0, temporary = false, failed = 0, lastDay = state.albumDay;
+    let added = 0, temporary = false, failed = 0, lastDay = state.albumDay, dish = null;
     try {
       do {
         nativeAgain = false;
@@ -1860,7 +2024,13 @@
             const res = await fetch('/__incoming/' + item.id + '.jpg', {cache:'no-store'});
             if (!res.ok) throw new Error('HTTP ' + res.status);
             const blob = await res.blob();
-            const day = days.includes(item.day) ? item.day : state.albumDay;
+            const forDish = /^dish:/.test(String(item.day)) && dishById(String(item.day).slice(5));
+            if (forDish) {                               // a picture of a dish, not an album photo
+              await setDishPicture(forDish, {kind:'photo'}, blob, {w:item.w, h:item.h});
+              app.ackPhoto(item.id); dish = forDish;
+              continue;
+            }
+            const day = chapterById(item.day) ? item.day : validChapter(state.albumDay);
             const kept = await addPhoto({id, day, blob, name:item.name, w:item.w, h:item.h});
             if (kept) app.ackPhoto(item.id); else temporary = true;   // not stored here: the phone keeps it for the next visit
             added++; lastDay = day;
@@ -1871,6 +2041,11 @@
     const notes = [];
     failed += nativeFailed; nativeFailed = 0;
     if (failed) notes.push(failed === 1 ? 'תמונה אחת לא נפתחה' : `${failed} תמונות לא נפתחו`);
+    if (dish) {
+      if (!$('dt-overlay').hidden && $('dt-overlay').querySelector('[data-photo-dialog]')) closeDialog();
+      if (busy) layoutDirty = true; else refresh();
+      announce(`התמונה של ${dish.name} נשמרה`);
+    }
     if (added || notes.length) photosArrived(lastDay, added, temporary, notes);
   }
   /* Called by the app: {type:'busy', done, total} while photos are prepared, then {type:'ready', failed},
@@ -1913,43 +2088,46 @@
   function photoDialog() {
     const day = state.albumDay;
     albumTarget = {day, page:curPage(day).id, until:Date.now() + 10 * 60000};
-    openDialog(`<div data-photo-dialog><h2>תמונות לעמוד</h2><p class="dt-small">התמונות ייכנסו לעמוד ${pageIndex(day) + 1} של יום ${esc(day)}, ומה שלא נכנס יפתח עמודים חדשים אחריו. העמוד מסתדר מעצמו, ואפשר להזיז הכול אחר כך.</p>
+    openDialog(`<div data-photo-dialog><h2>תמונות לעמוד</h2><p class="dt-small">התמונות ייכנסו לעמוד ${pageIndex(day) + 1} בפרק ״${esc(chapterTitle(day))}״, ומה שלא נכנס יפתח עמודים חדשים אחריו. העמוד מסתדר מעצמו, ואפשר להזיז הכול אחר כך.</p>
       ${photoButtons(day, 'album')}<p class="dt-small dt-photo-status" role="status" data-photo-status></p>
       <div class="dt-controls">${button('סגירה', 'close', 'secondary')}</div></div>`);
   }
 
-  /* ───────────── Booklet: export the book as a designed A5 PDF ───────────── */
-  const coverText = {eyebrow:'A WEEKEND IN THE NORTH', headline:['גשם בדרך.', 'חום בבקתה.'], credit:'סטיב, רוני ורות · דצמבר 2026'};
+  /* ───────────── Booklet: the printed book, as a designed A5 PDF ───────────── */
+  const captionOf = day => state.auto.captions === 'none' ? '' : state.auto.captions === 'date' ? (chapterById(day)?.date ? dateText(chapterById(day).date) : chapterTitle(day)) : chapterTitle(day);
   /* The album pages as the family arranged them, one booklet page each (empty ones left out): plain data the booklet can draw. */
   function bookletBoard(day) {
     syncBoard(day);
-    const pages = dayBoard(day).pages.map(pg => pg.items.slice().sort((p, q) => p.z - q.z).map(it => {
+    return dayBoard(day).pages.map(pg => pg.items.slice().sort((p, q) => p.z - q.z).map(it => {
       const base = {kind:it.kind, x:it.x, y:it.y, w:it.w, r:it.r, flip:!!it.flip};
       if (it.kind === 'sticker') { const s = stickerById[it.ref]; return s ? {...base, src:s.src || '', sprite:s.sprite ? s.index : -1, ratio:s.ratio} : null; }
-      if (it.kind === 'photo') { const p = photos.find(x => x.id === it.ref); return p ? {...base, url:p.url, caption:day, a:it.a || .8, frame:it.frame === 'thin' ? 'thin' : 'pol', tape:it.tape || 0} : null; }
-      if (it.kind === 'note') { const n = state.notes.find(x => x.id === it.ref); return n ? {...base, title:n.type, text:n.text} : null; }
+      if (it.kind === 'photo') { const p = photos.find(x => x.id === it.ref); return p ? {...base, url:p.url, caption:captionOf(day), a:it.a || .8, frame:it.frame === 'thin' ? 'thin' : 'pol', tape:it.tape || 0} : null; }
+      if (it.kind === 'note') { const n = state.notes.find(x => x.id === it.ref); return n ? {...base, title:n.type + (n.who ? ' · ' + n.who : ''), text:quoteText(n)} : null; }
       if (it.kind === 'text') return {...base, style:textStyles[it.style] ? it.style : 'note', text:String(it.text || '').slice(0, 600)};
       const rows = (state.lists[it.ref] || []).filter(x => (it.ids || []).includes(x.id)).map(x => ({text:x.text, done:!!x.done}));
       return {...base, title:listNames[it.ref] || 'רשימה', rows};
     }).filter(Boolean)).filter(items => items.length);
-    return pages.length ? pages : [[]];
   }
+  /* Everything the printed book needs, as plain data: the booklet module knows nothing about the app. */
   function bookletContent() {
-    const r = routeState.data, amount = i => state.servings[i] || 2;
-    const byDay = {};
-    days.forEach(d => { byDay[d] = photos.filter(p => p.day === d).map(p => ({url:p.url})); });
-    const map = MapKit ? () => MapKit.snapshot({data:{...mapData('booklet'), selectedId:null, us:null, suggestions:[]}, width:520, height:340, dpr:3}) : null;
+    const b = state.book, parts = state.print.parts, vol = volumeIndex(), list = orderedPlaces();
+    const onPages = new Set(Object.values(state.board).flatMap(bd => bd.pages.flatMap(pg => pg.items.filter(it => it.kind === 'note').map(it => it.ref))));
+    const mapOf = key => MapKit && list.some(Geo.placed)
+      ? () => MapKit.snapshot({data:{...mapData(key), selectedId:null, us:null, suggestions:[], placing:null}, width:520, height:420, dpr:3}) : null;
     return {
-      title:'Daytripping — הספר של הדרך', cover:coverText,
-      contentsLede:'יוצאים מהבית, עוצרים אצל איציק ובחומוס, וממשיכים אל סוף שבוע בגולן.',
-      days, map,
-      chapters:[{key:'route', name:'מסלול', hint:'מפה, תחנות וכמה זמן בדרך'}, {key:'lists', name:'רשימות', hint:'מה אורזים'}, {key:'shopping', name:'קניות', hint:'סופר וסופר־פארם'}, {key:'recipes', name:'מתכונים', hint:'ארבעה מתכונים לחופשה איטית'}, {key:'album', name:'היומן והאלבום', hint:'רגעים, תמונות ומדבקות'}],
-      stops:state.stops.map((s, i) => ({name:s.name, note:s.note, here:i === state.stage, past:i < state.stage, leg:legFor(i)})),
-      routeSummary:r ? `${Geo.km(r.distance)} · כ־${Geo.minutes(r.duration)} נסיעה${r.approx ? ' (הערכה בקו ישר)' : ''}` : '',
-      lists:state.lists,
-      recipes:recipes.map((x, i) => ({titleLines:x.title.split('<br>'), when:x.when, time:x.time, servings:amount(i),
-        ingredients:x.ingredients.map(([name, qty, unit]) => [name, Number((qty * amount(i) / 2).toFixed(2)) + ' ' + unit]), method:x.method, tip:x.tip})),
-      notes:state.notes, boards:Object.fromEntries(days.map(d => [d, bookletBoard(d)])), photos:byDay,
+      title:(b.title || 'Daytripping') + ' · Daytripping',
+      book:{eyebrow:b.eyebrow, title:b.title, sub:b.sub, credit:bookCredit(), volume:VOLUMES[vol] || String(vol + 1), volumeHe:VOLUMES_HE[vol] || '', back:b.back.text},
+      parts,
+      counts:{chapters:state.chapters.length, photos:photos.length, places:list.filter(Geo.placed).length},
+      chapters:state.chapters.map((c, i) => ({n:i + 1, title:c.title, sub:c.sub, date:c.date ? dateText(c.date) : '', pages:bookletBoard(c.id),
+        notes:parts.moments ? state.notes.filter(x => x.day === c.id && !onPages.has(x.id)).map(x => ({type:x.type, who:x.who, text:quoteText(x)})) : []})),
+      places:parts.places ? list.map((p, i) => ({n:i + 1, name:p.name, note:p.note, chapter:chapterTitle(p.chapter), placed:Geo.placed(p)})) : [],
+      map:parts.places ? mapOf('places') : null,
+      dishes:parts.food ? state.dishes.map(d => {
+        const r = d.recipe && (d.recipe.ingredients.length || d.recipe.steps.length) ? d.recipe : null;
+        return {name:d.name, chapter:chapterTitle(d.chapter), where:d.where, note:d.note, img:dishPicture(d)?.url || '',
+          recipe:r ? {ingredients:r.ingredients, steps:r.steps, note:r.note, source:r.source} : null};
+      }) : [],
       assets:{journey:assets.journey, kitchen:assets.kitchen, stickers:'assets/stickers.webp', grain:'assets/paper-grain.png'}
     };
   }
@@ -2034,7 +2212,7 @@
     let version = 'אתר בדפדפן';
     try { if (app && app.appVersion) version = 'אפליקציית Android ' + app.appVersion(); } catch { /* older app */ }
     row('גרסה', 'info', `${version} · ספר ${BOOK_VERSION}${chrome ? ' · מנוע Chrome ' + chrome.split('.')[0] : ''}`);
-    row('חיבור לאינטרנט', navigator.onLine ? 'ok' : 'bad', navigator.onLine ? 'מחובר' : 'אין חיבור כרגע. המפה, המסלול וההצעות צריכים אינטרנט.');
+    row('חיבור לאינטרנט', navigator.onLine ? 'ok' : 'bad', navigator.onLine ? 'מחובר' : 'אין חיבור כרגע. המפה והחיפוש צריכים אינטרנט; כל השאר עובד גם בלי.');
 
     // map tiles: the source in use and one real tile
     if (MapKit && MapKit.source) {
@@ -2046,34 +2224,18 @@
           await res.blob();
         });
         row('מפה', 'ok', `האריחים נטענים (${src.id === 'osm' ? 'OpenStreetMap' : src.id === 'carto' ? 'CARTO, המקור החלופי' : src.id}, ${ms} מ״ש)`);
-      } catch (error) { row('מפה', 'bad', `אריחי המפה לא נטענים (${error.message}). המסלול והתחנות עדיין עובדים בלי הרקע.`); }
+      } catch (error) { row('מפה', 'bad', `אריחי המפה לא נטענים (${error.message}). המקומות נשמרים גם בלי הרקע.`); }
     }
-    try {
-      const {ms} = await timed(() => Geo.route([{lat:32.0853, lon:34.7818}, {lat:32.0944, lon:34.7741}], {signal:AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined}));
-      row('מסלולי נסיעה', 'ok', `שירות המסלולים עונה (${ms} מ״ש)`);
-    } catch (error) { row('מסלולי נסיעה', 'bad', `שירות המסלולים לא עונה (${error.message || 'שגיאה'}). המסלול יוצג בקו ישר.`); }
     try {
       const {value, ms} = await timed(() => Geo.search('חיפה', {signal:AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined}));
       row('חיפוש מקומות', value.length ? 'ok' : 'warn', value.length ? `החיפוש עונה (${ms} מ״ש)` : 'החיפוש ענה בלי תוצאות');
     } catch (error) { row('חיפוש מקומות', 'bad', `החיפוש לא עונה (${error.message || 'שגיאה'})`); }
-    // the places servers, one by one, with the smallest possible question
-    const answers = [];
-    for (const endpoint of Geo.OVERPASS) {
-      try {
-        const res = await withTimeout(fetch(endpoint, {method:'POST', credentials:'omit', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'data=' + encodeURIComponent('[out:json][timeout:8];node(32.08,34.78,32.081,34.781);out 1;')}), 12000);
-        const data = res.ok ? await res.json().catch(() => null) : null;
-        answers.push(data && Array.isArray(data.elements) ? 'ok' : 'down');
-      } catch { answers.push('down'); }
-    }
-    const alive = answers.filter(x => x === 'ok').length;
-    row('הצעות בסביבה', alive ? 'ok' : 'warn', alive ? `${alive} מתוך ${answers.length} שרתי המקומות עונים` : 'שרתי המקומות לא עונים כרגע; ההצעות יגיעו בחיפוש החלופי, האיטי יותר');
-
     // location: permission, the phone's switch, and one real fix (its accuracy only, never the place)
     let phone = null;
     try { phone = app && app.locationStatus ? JSON.parse(app.locationStatus()) : null; } catch { phone = null; }
     if (phone) row('הרשאת מיקום', phone.permission === 'granted' ? 'ok' : 'warn', phone.permission === 'granted' ? (phone.precise ? 'מאושרת, מיקום מדויק' : 'מאושרת, מיקום משוער בלבד') : phone.permission === 'denied' ? 'לא אושרה. אפשר לאשר בהגדרות האפליקציה.' : 'עוד לא נשאלנו');
     if (phone && phone.enabled === false) row('המיקום בטלפון', 'bad', 'כבוי. צריך להדליק אותו בהגדרות.');
-    else if (live && Date.now() - live.at < 60000) row('המיקום שלנו', 'ok', `נמצא, בדיוק של כ־${Geo.km(roundAccuracy(live.accuracy))} (מהמעקב שפועל עכשיו)`);
+    else if (here && Date.now() - here.at < 60000) row('המיקום שלנו', 'ok', `נמצא, בדיוק של כ־${Geo.km(roundAccuracy(here.accuracy))}`);
     else if (navigator.geolocation) {
       try {
         const pos = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, {enableHighAccuracy:true, timeout:20000, maximumAge:60000}));
@@ -2096,10 +2258,10 @@
       const count = await new Promise((resolve, reject) => { const r = db.transaction('photos', 'readonly').objectStore('photos').count(); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
       let space = '';
       if (navigator.storage && navigator.storage.estimate) { const e = await navigator.storage.estimate(); space = ` · בשימוש ${(e.usage / 1048576).toFixed(1)} MB`; }
-      row('תמונות', 'ok', `${count === 1 ? 'תמונה אחת שמורה' : count + ' תמונות שמורות'} במכשיר${space}`);
+      row('תמונות', 'ok', `${count === 1 ? 'תמונה אחת שמורה' : count + ' תמונות שמורות'} במכשיר, בכל הספרים${space}`);
     } catch { row('תמונות', 'bad', 'האחסון המקומי לא זמין; תמונות יישמרו רק עד סגירת הדף'); }
     try { if (nativePhotos()) { const n = (JSON.parse(nativePhotos().pendingPhotos()).items || []).length; if (n) row('תמונות שממתינות', 'warn', `${n} תמונות מוכנות בטלפון ועוד לא נכנסו לספר`); } } catch { /* nothing waiting */ }
-    row('שמירת הרשימות', storageAvailable ? 'ok' : 'bad', storageAvailable ? 'נשמרות במכשיר' : 'השמירה חסומה; השינויים זמניים');
+    row('שמירת הספר', storageAvailable ? 'ok' : 'bad', storageAvailable ? `נשמר במכשיר · ${shelf.books.length === 1 ? 'ספר אחד על המדף' : shelf.books.length + ' ספרים על המדף'}` : 'השמירה חסומה; השינויים זמניים');
 
     checkReport = lines.join('\n');
     const status = box.querySelector('[data-check-status]');
@@ -2125,99 +2287,130 @@
   }
 
   /* ───────────── Events ───────────── */
+  const confirmDialog = (title, text, label, action) => openDialog(`<h2>${title}</h2><p>${text}</p><div class="dt-controls">${button('ביטול', 'close', 'secondary')}${button(label, action, 'accent')}</div>`);
+  /* The album's settings for how many photos a page takes and how pages look reach every chapter (new photos follow them). */
+  function applyAutoToBoards() { state.chapters.forEach(c => { const b = dayBoard(c.id); b.per = state.auto.per; b.plan = state.auto.plan; }); }
+  function rearrangeAll() {
+    applyAutoToBoards();
+    let pages = 0;
+    state.chapters.forEach(c => { syncBoard(c.id); pages += redistribute(c.id); });
+    boardSel = null; save(); closeDialog(); refresh();
+    announce(`האלבום סודר מחדש: ${pages === 1 ? 'עמוד אחד' : pages + ' עמודים'} של תמונות`);
+  }
+  /* Shows a page whose content just changed: on the spread already open it is drawn again, otherwise the book turns to it. */
+  const show = n => { if (spreadBase(n) === spreadBase(cursor)) refresh(); go(n); };
   root.addEventListener('click', async e => {
     const t = e.target.closest('[data-action]');
     if (!t || !root.contains(t)) return;
     const [action, ...args] = t.dataset.action.split(':');
+    const arg = args.join(':');
     if (action === 'goto') { go(Number(args[0])); return; }
     if (action === 'next') { turnBy(1); return; }
     if (action === 'prev') { turnBy(-1); return; }
     if (busy) return;
-    if (action === 'listgroup') { if (['pack', 'morning'].includes(args[0])) packGroup = args[0]; else shoppingGroup = args[0]; refresh(); }
-    else if (action === 'advance') {
-      state.stage = (state.stage + 1) % state.stops.length; save(); liveEta = null; updateEta(); refresh();
-      const here = state.stops[state.stage];
-      announce(`אנחנו ב״${here.name}״`);
-      if (Geo.placed(here) && !(live && following)) mapInstances().forEach(m => m.reveal(here.lat, here.lon));
+    if (action === 'listgroup') { if (['pack', 'morning'].includes(arg)) packGroup = arg; else shoppingGroup = arg; refresh(); }
+    // the book and the shelf
+    else if (action === 'bookinfo') bookInfoDialog();
+    else if (action === 'shelf') shelfDialog();
+    else if (action === 'booknew') newBookDialog();
+    else if (action === 'bookopen') openBook(arg);
+    else if (action === 'bookdelete') {
+      const b = shelf.books.find(x => x.id === arg);
+      if (b) confirmDialog('למחוק את הספר?', `״${esc(b.title || 'ספר בלי שם')}״ יימחק מהמכשיר, עם התמונות שנשמרו בו. אי אפשר לבטל את זה.`, 'מחיקת הספר', 'bookdrop:' + b.id);
     }
-    else if (action === 'arrived') {
-      const i = state.stops.findIndex(x => x.id === args.join(':'));
-      if (i >= 0) { state.stage = i; save(); liveEta = null; updateEta(); refresh(); announce(`הגענו ל״${state.stops[i].name}״`); }
+    else if (action === 'bookdrop') deleteBook(arg);
+    // chapters
+    else if (action === 'chapternew') chapterDialog(null);
+    else if (action === 'chapteredit') chapterDialog(arg);
+    else if (action === 'chaptermove') moveChapter(args.slice(0, -1).join(':'), Number(args[args.length - 1]));
+    else if (action === 'chapteralbum') { if (chapterById(arg)) { state.albumDay = arg; boardSel = null; save(); show(P.album); } }
+    else if (action === 'chapterdelete') deleteChapterDialog(arg);
+    else if (action === 'chapterdrop') dropChapter(arg);
+    // places
+    else if (action === 'place') select(arg);
+    else if (action === 'placeedit') placeDialog(arg);
+    else if (action === 'placeput') startPlacing(arg);
+    else if (action === 'addplace') startPlacing(null);
+    else if (action === 'placeremove') {
+      const p = state.places.find(x => x.id === arg);
+      if (p) confirmDialog('להסיר את המקום?', `״${esc(p.name)}״ יוסר מהמפה ומהספר.`, 'הסרת המקום', 'placedrop:' + p.id);
     }
-    else if (action === 'stop') select(args.join(':'))
-    else if (action === 'stopup') moveStopBy(args[0], -1)
-    else if (action === 'stopdown') moveStopBy(args[0], 1)
-    else if (action === 'stopedit') editStopDialog(args[0])
-    else if (action === 'stopplace') startPlacing(args[0])
-    else if (action === 'addplace') startPlacing(null)
-    else if (action === 'locate') { pauseLive(); liveError = ''; following = true; startLive(); paintLive(); }
-    else if (action === 'locateoff') stopLive('הפסקנו להציג את המיקום')
-    else if (action === 'follow') { following = true; if (live) mapInstances().forEach(m => m.focus(live.lat, live.lon)); invalidateMaps(); paintLive(); }
+    else if (action === 'placedrop') { closeDialog(); const p = removePlace(arg); if (p) announce(`״${p.name}״ הוסר`); }
+    else if (action === 'locate') locateOnce();
+    else if (action === 'heresave') saveHere();
+    else if (action === 'herehide') forgetHere();
     else if (action === 'opensettings') { try { nativeApp().openAppSettings(); } catch { announce('אפשר לאשר מיקום בהגדרות הטלפון: אפליקציות ← Daytripping ← הרשאות'); } }
     else if (action === 'openlocation') { try { nativeApp().openLocationSettings(); } catch { announce('אפשר להדליק מיקום בהגדרות הטלפון'); } }
-    else if (action === 'nearnow') runNearNow()
-    else if (action === 'stopremove') {
-      const s = state.stops.find(x => x.id === args[0]);
-      if (s) openDialog(`<h2>להסיר את התחנה?</h2><p>״${esc(s.name)}״ תוסר מהמסלול. אפשר להוסיף אותה שוב בכל רגע.</p><div class="dt-controls">${button('ביטול', 'close', 'secondary')}${button('הסרת התחנה', 'confirmstop:' + s.id, 'accent')}</div>`);
-    }
-    else if (action === 'confirmstop') { const s = state.stops.find(x => x.id === args[0]); closeDialog(); if (s && removeStop(s.id)) announce(`״${s.name}״ הוסרה מהמסלול`); }
-    else if (action === 'resultshow') select('r' + args[0])
+    else if (action === 'resultshow') select('r' + arg);
     else if (action === 'resultadd') {
-      const i = Number(args[0]), r = search.results[i];
+      const i = Number(arg), r = search.results[i];
       if (r) {
         search = {...search, results:search.results.filter((_, k) => k !== i)}; selectedId = null;
-        const stop = addStop({name:r.name, note:'נוספה מהחיפוש', lat:r.lat, lon:r.lon});
-        mapInstances().forEach(m => m.reveal(stop.lat, stop.lon));
-        announce(`״${r.name}״ נוספה למסלול`);
+        const p = addPlace({name:r.name, note:'', lat:r.lat, lon:r.lon});
+        selectedId = p.id; rerender();
+        mapInstances().forEach(m => m.reveal(p.lat, p.lon));
+        announce(`״${r.name}״ נשמר בפרק ״${chapterTitle(p.chapter)}״`);
       }
     }
-    else if (action === 'suggest') runSuggest()
-    else if (action === 'suggestshow') select(args.join(':'))
-    else if (action === 'suggestadd') {
-      const x = suggest.items.find(v => v.id === args.join(':'));
-      if (x && !x.added) {
-        x.added = true;
-        const stop = addStop({name:x.name, note:'הצעה בדרך' + (x.kind ? ' · ' + x.kind : ''), lat:x.lat, lon:x.lon});
-        mapInstances().forEach(m => m.reveal(stop.lat, stop.lon));
-        announce(`״${x.name}״ נוספה למסלול`);
+    // moments
+    else if (action === 'deletenote') confirmDialog('למחוק את הרגע?', 'הרגע יוסר מהיומן ומהאלבום.', 'מחיקת הרגע', 'confirmnote:' + arg);
+    else if (action === 'confirmnote') { state.notes = state.notes.filter(n => n.id !== arg); save(); closeDialog(); refresh(); announce('הרגע נמחק'); }
+    // food
+    else if (action === 'dish') { if (dishById(arg)) { state.dishAt = arg; save(); show(P.dish); } }
+    else if (action === 'dishstep') {
+      const i = state.dishes.indexOf(currentDish()), n = state.dishes.length;
+      if (n) { state.dishAt = state.dishes[(i + Number(arg) + n) % n].id; save(); refresh(); }
+    }
+    else if (action === 'dishedit') dishDialog(arg);
+    else if (action === 'dishdelete') { const d = dishById(arg); if (d) confirmDialog('למחוק את המנה?', `״${esc(d.name)}״ תימחק מהספר, עם המתכון והתמונה שלה.`, 'מחיקת המנה', 'dishdrop:' + d.id); }
+    else if (action === 'dishdrop') {
+      const d = dishById(arg);
+      if (d) {
+        await setDishPicture(d, null);
+        state.dishes = state.dishes.filter(x => x !== d);
+        if (state.dishAt === d.id) state.dishAt = state.dishes[0]?.id || '';
+        save(); closeDialog(); refresh(); announce('המנה נמחקה');
       }
     }
-    else if (action === 'recipeview') { recipeMode[args[0]] = args[1]; refresh(); }
-    else if (action === 'serving') { state.servings[args[0]] = Math.max(2, Math.min(8, (state.servings[args[0]] || 2) + Number(args[1]))); save(); refresh(); }
-    else if (action === 'recipebuy') {
-      let added = 0;
-      recipes[args[0]].ingredients.forEach(([name, , , canonical]) => {
-        const text = canonical || name;
-        if (!state.lists.grocery.some(x => x.text === text)) { state.lists.grocery.push({id:uid(), text, done:false}); added++; }
-      });
-      save();
-      announce(added ? (added === 1 ? 'נוסף מצרך אחד לרשימת הסופר' : `נוספו ${added} מצרכים לרשימת הסופר`) : 'המצרכים כבר ברשימה · לא נוספו כפילויות');
+    else if (action === 'dishphoto') dishPhotoDialog(arg);
+    else if (action === 'dishpick' || action === 'dishshot') { if (dishById(arg)) startNativePhotos(action === 'dishshot' ? 'shot' : 'pick', 'dish:' + arg); }
+    else if (action === 'dishbook') {
+      const d = dishById(args[0]), id = args.slice(1).join(':');
+      if (d && photos.some(p => p.id === id)) { await setDishPicture(d, {kind:'book', ref:id}); closeDialog(); refresh(); announce('התמונה נבחרה למנה'); }
     }
-    else if (action === 'deletenote') { openDialog(`<h2>למחוק את הפתק?</h2><p>הפתק יוסר מהיומן ומהאלבום.</p><div class="dt-controls">${button('ביטול', 'close', 'secondary')}${button('מחיקת הפתק', 'confirmnote:' + args.join(':'), 'accent')}</div>`); }
-    else if (action === 'confirmnote') { state.notes = state.notes.filter(n => n.id !== args.join(':')); save(); closeDialog(); refresh(); announce('הפתק נמחק'); }
-    else if (action === 'zoom') { const p = photos.find(x => x.id === args.join(':')); if (p) openDialog(`<img src="${p.url}" alt="תמונה שלכם מיום ${esc(p.day)}"><div class="dt-controls">${button('סגירה', 'close', 'secondary')}</div>`); }
-    else if (action === 'deletephoto') { openDialog(`<h2>להסיר את התמונה?</h2><p>התמונה תוסר מהספר ומהאחסון המקומי של האפליקציה. הקובץ המקורי בגלריה שלכם לא ישתנה.</p><div class="dt-controls">${button('ביטול', 'close', 'secondary')}${button('הסרת התמונה', 'confirmphoto:' + args.join(':'), 'accent')}</div>`); }
+    else if (action === 'dishnoimg') { const d = dishById(arg); if (d) { await setDishPicture(d, null); closeDialog(); refresh(); announce('התמונה הוסרה מהמנה'); } }
+    else if (action === 'dishrecipe') recipeDialog(arg);
+    else if (action === 'recipedelete') { const d = dishById(arg); if (d) { d.recipe = null; save(); closeDialog(); refresh(); announce('המתכון נמחק'); } }
+    // photos
+    else if (action === 'zoom') { const p = photos.find(x => x.id === arg); if (p) openDialog(`<img src="${p.url}" alt="תמונה שלכם מ${esc(chapterTitle(p.day))}"><div class="dt-controls">${button('סגירה', 'close', 'secondary')}</div>`); }
+    else if (action === 'deletephoto') confirmDialog('להסיר את התמונה?', 'התמונה תוסר מהספר ומהאחסון המקומי של האפליקציה. הקובץ המקורי בגלריה שלכם לא ישתנה.', 'הסרת התמונה', 'confirmphoto:' + arg);
     else if (action === 'confirmphoto') {
-      const id = args.join(':'), p = photos.find(x => x.id === id);
+      const p = photos.find(x => x.id === arg);
       if (p?.persisted !== false) {
-        try { await photoWrite('delete', id); }
+        try { await photoWrite('delete', arg); }
         catch { closeDialog(); announce('לא הצלחנו להסיר את התמונה מהאחסון. היא נשארה בספר.'); return; }
       }
       if (p) URL.revokeObjectURL(p.url);
-      photos = photos.filter(x => x.id !== id); closeDialog(); refresh(); announce('התמונה הוסרה מהספר');
+      photos = photos.filter(x => x.id !== arg);
+      state.dishes.forEach(d => { if (d.img?.kind === 'book' && d.img.ref === arg) d.img = null; });
+      save(); closeDialog(); refresh(); announce('התמונה הוסרה מהספר');
     }
     else if (action === 'close') closeDialog();
     else if (action === 'photopick' || action === 'photoshot') {
       const where = args[args.length - 1];
       const day = where === 'page' ? (root.querySelector('[data-upload-day]')?.value || state.albumDay) : state.albumDay;
       if (where === 'page') albumTarget = null;
-      startNativePhotos(action === 'photoshot' ? 'shot' : 'pick', days.includes(day) ? day : state.albumDay);
+      startNativePhotos(action === 'photoshot' ? 'shot' : 'pick', validChapter(day));
     }
+    // the album as a whole
+    else if (action === 'autoall') confirmDialog('לסדר מחדש את כל האלבום?', 'התמונות של כל פרק יחולקו לעמודים לפי ההגדרות, וסידור שעשיתם ביד יתחלף. מדבקות, טקסטים ורגעים נשארים בעמודים שלהם.', 'כן, לסדר מחדש', 'autoallsure');
+    else if (action === 'autoallsure') rearrangeAll();
+    // system and printing
     else if (action === 'syscheck') systemCheck();
     else if (action === 'checkcopy') copyReport();
     else if (action === 'checkshare') shareReport();
     else if (action === 'export') exportBooklet();
-    else if (action === 'openpdf') { try { nativeApp()?.open(); } catch (error) { announce('אפשר לפתוח את הקובץ מתיקיית ההורדות'); } }
+    else if (action === 'openpdf') { try { nativeApp()?.open(); } catch { announce('אפשר לפתוח את הקובץ מתיקיית ההורדות'); } }
     else if (action === 'exportcancel') { if (exporting) exporting.abort(); closeDialog(); }
     else if (BOARD_ACTIONS.has(action)) boardAction(action, args);
   });
@@ -2225,12 +2418,8 @@
     const t = e.target;
     if (busy) return;
     if (t.dataset.item) { const item = state.lists[t.dataset.list].find(x => x.id === t.dataset.item); if (item) { item.done = t.checked; save(); refresh(); } }
-    else if (t.dataset.ingredient) { state.ingredientChecks[t.dataset.ingredient] = t.checked; save(); }
-    else if (t.dataset.pref) { state.prefs[t.dataset.pref] = t.checked; save(); paintSuggest(); }
-    else if (t.hasAttribute('data-detour')) { state.detour = Number(t.value); save(); paintSuggest(); }
-    else if (t.hasAttribute('data-radius')) { state.radius = Number(t.value); save(); paintSuggest(); }
-    else if (t.hasAttribute('data-upload-day')) { state.albumDay = t.value; boardSel = null; save(); }
-    else if (t.hasAttribute('data-album-day')) { state.albumDay = t.value; boardSel = null; save(); refresh(); repaintPickers(); }
+    else if (t.hasAttribute('data-upload-day')) { if (chapterById(t.value)) { state.albumDay = t.value; boardSel = null; save(); } }
+    else if (t.hasAttribute('data-album-day')) { if (chapterById(t.value)) { state.albumDay = t.value; boardSel = null; save(); refresh(); repaintPickers(); } }
     else if (t.hasAttribute('data-list-pick')) { const rows = root.querySelector('[data-list-rows]'); if (rows) rows.innerHTML = pickRows(t.value, null); }
     else if (t.hasAttribute('data-org-per') || t.hasAttribute('data-org-plan')) {
       const b = dayBoard(state.albumDay);
@@ -2238,6 +2427,14 @@
       save();
       if (orgSure) repaintDialog('[data-organizer]', organizerMarkup(state.albumDay));
     }
+    else if (t.hasAttribute('data-auto-per') || t.hasAttribute('data-auto-plan')) {
+      if (t.hasAttribute('data-auto-per')) state.auto.per = clamp(Number(t.value) || DEFAULT_PER, 1, 6); else if (PAGE_PLANS.includes(t.value)) state.auto.plan = t.value;
+      applyAutoToBoards(); save();
+      announce(t.hasAttribute('data-auto-per') ? `תמונות חדשות: עד ${state.auto.per} בעמוד` : `עמודים חדשים: ${STYLE_NAMES[state.auto.plan]}`);
+    }
+    else if (t.dataset.auto === 'captions') { state.auto.captions = t.checked ? 'chapter' : 'none'; save(); }
+    else if (t.dataset.auto === 'moments') { state.auto.moments = t.checked; save(); }
+    else if (t.dataset.part) { state.print.parts[t.dataset.part] = t.checked; save(); }
     else if (t.hasAttribute('data-style-all')) designAll = t.checked;
     else if (t.hasAttribute('data-quiet')) { state.quiet = t.checked; save(); announce(state.quiet || reduced.matches ? 'הדפים יתחלפו בלי תנועה' : 'הדפדוף התלת־ממדי פעיל'); }
     else if (t.hasAttribute('data-photo-input')) {
@@ -2245,47 +2442,60 @@
       const fromAlbum = !!t.closest('[data-photo-dialog]'), day = fromAlbum ? t.dataset.day : (root.querySelector('[data-upload-day]')?.value || t.dataset.day);
       if (!fromAlbum) albumTarget = null;
       t.value = '';   // choosing the same picture again still counts
-      if (files.length) importPhotos(files, days.includes(day) ? day : state.albumDay);
+      if (files.length) importPhotos(files, validChapter(day));
     }
+    else if (t.hasAttribute('data-dish-input')) { const file = t.files[0], id = t.dataset.dishInput; t.value = ''; if (file) importDishPhoto(file, id); }
     else if (t.closest('#dt-note-form')) captureDraft();
   });
   root.addEventListener('input', e => {
     const t = e.target;
     if (t.closest('#dt-note-form')) captureDraft();
     else if (t.hasAttribute('data-search-input')) search.q = t.value;
-    else if (t.hasAttribute('data-radius') || t.hasAttribute('data-detour')) {
-      const b = t.closest('label')?.querySelector('b');
-      if (b) b.textContent = t.hasAttribute('data-radius') ? `${t.value} ק״מ` : `${t.value} דקות`;
-    }
-  });
-  /* Navigation links: inside the Android app, open Waze or Google Maps directly when they are installed. */
-  root.addEventListener('click', e => {
-    const a = e.target.closest('a[data-nav]');
-    const app = nativeApp();
-    if (!a || !app || typeof app.openExternal !== 'function') return;
-    e.preventDefault();
-    const answer = String(app.openExternal(a.dataset.nav, a.href));
-    if (!answer.startsWith('ok')) announce('לא נמצאה בטלפון אפליקציית ניווט');
   });
   root.addEventListener('submit', e => {
     if (!e.target.dataset.form) return;
     e.preventDefault();
     if (busy) return;
-    const f = e.target, values = new FormData(f);
-    if (f.dataset.form === 'editstop') {
-      const s = state.stops.find(x => x.id === f.dataset.stop), name = String(values.get('name') || '').trim();
-      if (s && name) { s.name = name; s.note = String(values.get('note') || '').trim(); save(); closeDialog(); refresh(); announce('התחנה עודכנה'); }
+    const f = e.target, values = new FormData(f), form = f.dataset.form;
+    if (form === 'boardtext' || form === 'boardlist') { submitBoardForm(f, values); return; }
+    if (form === 'place') {
+      const p = state.places.find(x => x.id === f.dataset.place), name = str(values.get('name'), 150).trim();
+      if (p && name) { Object.assign(p, {name, note:str(values.get('note'), 300).trim(), chapter:validChapter(String(values.get('chapter')))}); save(); closeDialog(); refresh(); announce('המקום עודכן'); }
       return;
     }
-    if (f.dataset.form === 'boardtext' || f.dataset.form === 'boardlist') { submitBoardForm(f, values); return; }
+    if (form === 'bookinfo') {
+      const title = str(values.get('title'), 80).trim();
+      if (!title) return;
+      Object.assign(state.book, {title, eyebrow:str(values.get('eyebrow'), 80).trim(), sub:str(values.get('sub'), 200).trim(), who:str(values.get('who'), 120).trim(), when:str(values.get('when'), 80).trim()});
+      state.book.back.text = str(values.get('back'), 300).trim();
+      save(); closeDialog(); refresh(); announce('פרטי הספר נשמרו');
+      return;
+    }
+    if (form === 'newbook') { createBook(values); return; }
+    if (form === 'chapter') { saveChapter(f, values); return; }
+    if (form === 'dishinfo') {
+      const d = dishById(f.dataset.dish), name = str(values.get('name'), 120).trim();
+      if (d && name) { Object.assign(d, {name, chapter:validChapter(String(values.get('chapter'))), where:str(values.get('where'), 150).trim(), note:str(values.get('note'), 1000).trim()}); save(); closeDialog(); refresh(); announce('המנה עודכנה'); }
+      return;
+    }
+    if (form === 'recipe') {
+      const d = dishById(f.dataset.dish);
+      if (!d) return;
+      const ingredients = splitLines(values.get('ingredients'), 60, 200), steps = splitLines(values.get('steps'), 40, 1200);
+      d.recipe = ingredients.length || steps.length ? {title:d.recipe?.title || '', source:str(values.get('source'), 120).trim(), url:d.recipe?.url || '', lang:'he', ingredients, steps, note:str(values.get('note'), 600).trim()} : null;
+      save(); closeDialog(); refresh(); announce(d.recipe ? 'המתכון נשמר' : 'המתכון ריק, ולכן לא נשמר');
+      return;
+    }
     const text = String(values.get('text') || '').trim();
     if (!text) return;
-    if (f.dataset.form === 'search') { runSearch(text); return; }
-    if (f.dataset.form === 'item') { state.lists[f.dataset.list].push({id:uid(), text, done:false}); save(); refresh(); announce('הפריט נוסף לרשימה'); }
-    else if (f.dataset.form === 'note') {
-      state.notes.push({id:uid(), day:values.get('day'), type:values.get('type'), text});
-      state.draft = {text:'', day:values.get('day'), type:values.get('type')};
-      save(); refresh(); announce('הרגע נשמר ביומן ובאלבום');
+    if (form === 'search') { runSearch(text); return; }
+    if (form === 'item') { state.lists[f.dataset.list].push({id:uid(), text:text.slice(0, 200), done:false}); save(); refresh(); announce('הפריט נוסף לרשימה'); }
+    else if (form === 'dish') { const d = newDish(text); announce(`״${d.name}״ נוספה`); show(P.dish); }
+    else if (form === 'note') {
+      const day = validChapter(String(values.get('day'))), type = NOTE_TYPES.includes(values.get('type')) ? String(values.get('type')) : NOTE_TYPES[0], who = str(values.get('who'), 60).trim();
+      state.notes.push({id:uid(), day, type, text:text.slice(0, 8000), who});
+      state.draft = {text:'', day, type, who:''};
+      save(); refresh(); announce(state.auto.moments ? 'הרגע נשמר ביומן ובעמוד של הפרק' : 'הרגע נשמר ביומן');
     }
   });
   document.addEventListener('keydown', e => {
@@ -2312,18 +2522,11 @@
   window.addEventListener('beforeunload', captureDraft);
   // The Android app asks this on the back button: true means "handled here" (an open dialog was closed), otherwise it leaves the app.
   window.dtBack = () => { if ($('dt-overlay').hidden) return false; closeDialog(); return true; };
-  // A hidden page gets no location updates anyway (the browser pauses them), so nothing is stopped here: stopping
-  // would also cancel the phone's first "allow location?" question, which itself hides the page for a moment.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) return;
-    if (state.prefs.live && liveWatch == null && currentSpread && currentSpread.querySelector('.dt-map[data-map]')) startLive({quiet:true});
-    pullNativePhotos();
-  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pullNativePhotos(); });
 
   setupGestures();
   setupBoard();
   commitSpread(makeSpread(cursor));
   pageStatus();
   loadPhotos();
-  scheduleRoute(0);
 })();

@@ -4,11 +4,11 @@
    Files are fetched fresh when there is a network and fall back to the saved copy when there is not,
    so an update is never hidden behind an old copy.
 
-   Map pictures you have already looked at are kept too, so the route still draws on the road. Only
-   tiles you actually viewed are kept (never downloaded in bulk), and never more than TILE_LIMIT.
-   Route, search and nearby-place requests are never stored. */
+   Map pictures you have already looked at are kept too, so the map of your places still draws on the road.
+   Only tiles you actually viewed are kept (never downloaded in bulk), and never more than TILE_LIMIT.
+   Searches for places are never stored. */
 'use strict';
-const VERSION = 'dt-shell-v4';
+const VERSION = 'dt-shell-v5';
 const TILES = 'dt-tiles-v1';
 const TILE_LIMIT = 500;
 const SHELL = ['./', 'index.html', 'style.css', 'paper.js', 'geo.js', 'map.js', 'booklet.js', 'album-layout.js', 'app.js', 'manifest.webmanifest',
