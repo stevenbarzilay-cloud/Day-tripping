@@ -793,3 +793,25 @@ a{color:inherit}
   .dt-drop{flex:1 1 0}
 }
 @media (prefers-reduced-motion:reduce){.dt-pulse{animation:none;outline:2px solid var(--dt-rose-deep)}}
+
+/* 3.0: printing — the choices of the print page, the steps that come with the file, and the book before it prints */
+.dt-seg span small{font-size:12px;opacity:.85;margin-inline-start:4px}
+.dt-steps{margin:0 0 14px;padding-inline-start:22px;line-height:1.7;font-size:15px}
+.dt-steps li{margin-bottom:4px}
+.dt-dialog:has(.dt-preview){max-width:min(1120px,96vw);padding:22px 18px}
+.dt-preview h2{margin-bottom:4px}
+.dt-preview>p.dt-small{margin-bottom:6px}
+.dt-pv-stage{display:flex;justify-content:center;align-items:center;padding:10px 0 16px}
+.dt-pv-spread{display:flex;position:relative;box-shadow:0 10px 26px #2a201a47,0 1px 3px #2a201a33;background:#fffdf6}
+.dt-pv-page{display:block;padding:0;margin:0;border:0;background:none;cursor:pointer;line-height:0}
+.dt-pv-page img{display:block;width:min(40vw,40vh,520px);height:auto}
+.dt-pv-page:focus-visible{outline:3px solid var(--dt-focus);outline-offset:3px;position:relative;z-index:1}
+/* the fold between the two pages of a spread */
+.dt-pv-spread:not(.dt-pv-single)::after{content:'';position:absolute;top:0;bottom:0;left:calc(50% - 16px);width:32px;pointer-events:none;
+  background:linear-gradient(90deg,#0000,#0000000d 35%,#0000002e 50%,#0000000d 65%,#0000)}
+.dt-pv-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.dt-pv-nav span{font-size:14px;color:var(--dt-muted,#6b665c);text-align:center}
+.dt-pv-nav .dt-button{min-width:96px}
+@media (max-width:520px){ .dt-pv-page img{width:min(42vw,40vh)} .dt-pv-nav .dt-button{min-width:0;padding-inline:12px} }
+.dt-pv-nav .dt-button{display:inline-flex;align-items:center;gap:6px}
+.dt-pv-nav .dt-button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;flex:none}

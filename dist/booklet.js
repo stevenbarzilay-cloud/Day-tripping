@@ -1,12 +1,15 @@
 /* Daytripping — the printed book. No dependencies.
 
    Turns a book's content (its cover, chapters and their album pages, moments, places and the food we ate) into a
-   designed A5 booklet and a real PDF file. Every page is drawn on a canvas, so the look is the same on every device
-   and does not depend on a print dialog. The PDF holds one picture per page (text is not selectable): that is the
-   price of keeping the exact design and Hebrew lettering anywhere.
+   designed book and a real PDF file. Every page is drawn on a canvas, so the look is the same on every device and does
+   not depend on a print dialog. The PDF holds one picture per page (text is not selectable): that is the price of
+   keeping the exact design and Hebrew lettering anywhere.
 
      DaytrippingBooklet.export(content, {onProgress, signal}) -> Promise<Blob>   (application/pdf)
+     DaytrippingBooklet.preview(content, {onProgress, signal, width}) -> Promise<{pages: [Blob], ...}>   (image/jpeg)
 
+   content.print chooses the size (A5 or A4, the same design), how it prints (page by page, with bleed and crop marks
+   for a print shop if asked, or a booklet for a home printer) and the paper (warm, or white to save ink).
    Everything is laid out in millimetres on an A5 page (148 × 210). */
 (function () {
   'use strict';
@@ -16,6 +19,7 @@
   let W = 148, H = 210, CW = W - 2 * M;
   let PX_W = Math.round(W / 25.4 * DPI), PX_H = Math.round(H / 25.4 * DPI);
   let U = PX_W / W;
+  let WHITE = false;   // white paper for a book printed at home (no tint, no grain)
   const C = {
     paper: '#f5efe2', paperDeep: '#ece3d0', ink: '#33363f', inkSoft: '#585b66', muted: '#6b665c', line: '#c6baa1', lineSoft: '#ddd3be',
     blue: '#4b617c', blueDeep: '#3a4d66', blueSoft: '#8fa5b9', bluePale: '#e1e7ec', rose: '#9a5a5a', roseDeep: '#86484a', roseSoft: '#efe0da',
@@ -580,7 +584,7 @@
     p.draws.push(ctx => {
       shadowed(ctx, () => { ctx.fillStyle = '#fbf6e8'; ctx.fillRect(X0, Y0, BOARD_W, BOARD_H); }, 2.2, .9, .22);
       ctx.fillStyle = '#fbf6e8'; ctx.fillRect(X0, Y0, BOARD_W, BOARD_H);
-      if (a.grain) { ctx.save(); ctx.beginPath(); ctx.rect(X0, Y0, BOARD_W, BOARD_H); ctx.clip(); ctx.globalAlpha = .35; for (let y = Y0; y < Y0 + BOARD_H; y += 12) for (let x = X0; x < X0 + BOARD_W; x += 12) ctx.drawImage(a.grain, x, y, 12, 12); ctx.restore(); }
+      if (a.grain && !WHITE) { ctx.save(); ctx.beginPath(); ctx.rect(X0, Y0, BOARD_W, BOARD_H); ctx.clip(); ctx.globalAlpha = .35; for (let y = Y0; y < Y0 + BOARD_H; y += 12) for (let x = X0; x < X0 + BOARD_W; x += 12) ctx.drawImage(a.grain, x, y, 12, 12); ctx.restore(); }
       ctx.strokeStyle = C.line; ctx.lineWidth = .3; ctx.strokeRect(X0 + 1.6, Y0 + 1.6, BOARD_W - 3.2, BOARD_H - 3.2);
       tape(ctx, X0 + 18, Y0 - .4, 20, 6, -5, C.sand); tape(ctx, X0 + BOARD_W - 18, Y0 + BOARD_H + .4, 20, 6, -5, C.blueSoft);
       ctx.save(); ctx.beginPath(); ctx.rect(X0, Y0, BOARD_W, BOARD_H); ctx.clip();
@@ -1131,73 +1135,129 @@
     return canvas;
   }
 
+  /* ───────────── The printed sizes ─────────────
+     The design is laid out on a sheet 148 mm wide, the A5 page. An A4 book is the same design drawn larger (the two
+     sizes share one shape), so the preview and both sizes all show the same book. */
+  const FORMATS = {a5: {w: 148, h: 210, name: 'A5', sheet: [297, 210]}, a4: {w: 210, h: 297, name: 'A4', sheet: [420, 297]}};   // sheet: the paper a booklet prints on (A4, A3)
+  const BLEED = 3, SLUG = 10, MARK = 5, PT = 72 / 25.4;   // true mm: what a print shop trims away, the margin that carries the crop marks, a mark's length
+  function geometry(print) {
+    const p = print || {}, format = FORMATS[p.format] ? p.format : 'a5', f = FORMATS[format], booklet = p.mode === 'booklet';
+    return {format, name: f.name, w: f.w, h: f.h, sheet: f.sheet, sheetH: 148 * f.h / f.w, booklet, bleed: !booklet && !!p.bleed, white: p.paper === 'white'};
+  }
+  /* For as long as a book is laid out and drawn: its sheet and its paper, put back as they were when it is done. */
+  async function onSheet(g, fn) {
+    const keep = {W, H, CW, U, PX_W, PX_H, WHITE};
+    W = 148; H = g.sheetH; CW = W - 2 * M; WHITE = g.white;
+    try { return await fn(); } finally { ({W, H, CW, U, PX_W, PX_H, WHITE} = keep); }
+  }
+
   /* ───────────── Rendering ───────────── */
-  function renderPage(page, total, assets) {
-    const canvas = document.createElement('canvas');
-    canvas.width = PX_W; canvas.height = PX_H;
+  /* One page, `pxW` pixels wide. White paper leaves out the tint and the grain, which is what costs ink at home. */
+  function renderPage(page, total, assets, pxW) {
+    const u = pxW / W, canvas = document.createElement('canvas');
+    canvas.width = pxW; canvas.height = Math.round(H * u);
     const ctx = canvas.getContext('2d');
-    ctx.scale(U, U);
-    ctx.imageSmoothingQuality = 'high';
-    if (page.bg === 'paper') paper(ctx, assets.grain);
-    else if (page.bg === 'cookbook') paper(ctx, assets.grain, C.cookbook);
-    page.draws.forEach(fn => { ctx.save(); fn(ctx); ctx.restore(); });
-    if ((page.bg === 'paper' || page.bg === 'cookbook') && !page.opts.bare) { frame(ctx); footer(ctx, page, total, page.section); }
+    withSheet(W, H, u, () => {
+      ctx.scale(U, U);
+      ctx.imageSmoothingQuality = 'high';
+      const grain = WHITE ? null : assets.grain;
+      if (page.bg === 'paper') paper(ctx, grain, WHITE ? '#ffffff' : C.paper);
+      else if (page.bg === 'cookbook') paper(ctx, grain, WHITE ? '#ffffff' : C.cookbook);
+      page.draws.forEach(fn => { ctx.save(); fn(ctx); ctx.restore(); });
+      if ((page.bg === 'paper' || page.bg === 'cookbook') && !page.opts.bare) { frame(ctx); footer(ctx, page, total, page.section); }
+    });
     return canvas;
+  }
+  /* Bleed: the drawn page with its outer edge mirrored outwards, so a print shop's trim never leaves a white line. */
+  function withBleed(src, b) {
+    const w = src.width, h = src.height, out = document.createElement('canvas');
+    out.width = w + 2 * b; out.height = h + 2 * b;
+    const ctx = out.getContext('2d');
+    ctx.drawImage(src, b, b);
+    const put = (tx, ty, fx, fy, sx, sy, sw, sh) => { ctx.setTransform(fx, 0, 0, fy, tx, ty); ctx.drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh); };
+    put(b, b, -1, 1, 0, 0, b, h); put(2 * b + w, b, -1, 1, w - b, 0, b, h);             // the two sides
+    put(b, b, 1, -1, 0, 0, w, b); put(b, 2 * b + h, 1, -1, 0, h - b, w, b);             // the top and the foot
+    put(b, b, -1, -1, 0, 0, b, b); put(2 * b + w, b, -1, -1, w - b, 0, b, b);           // the corners
+    put(b, 2 * b + h, -1, -1, 0, h - b, b, b); put(2 * b + w, 2 * b + h, -1, -1, w - b, h - b, b, b);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    return out;
   }
   const toJPEG = canvas => new Promise((resolve, reject) => canvas.toBlob(b => b ? b.arrayBuffer().then(buf => resolve(new Uint8Array(buf))) : reject(new Error('jpeg')), 'image/jpeg', .9));
 
-  /* ───────────── A minimal PDF writer: one JPEG per A5 page ───────────── */
-  function pdf(jpegs, title) {
+  /* A booklet: the pages two by two on sheets twice as wide, in the order that reads as the book once the sheets are
+     printed on both sides, folded in the middle and stapled. A Hebrew book opens to the right, so the front cover is
+     the left half of the outer sheet. n is a multiple of 4; each side is [left, right], pages counted from 1. */
+  function impose(n) {
+    const sides = [];
+    for (let k = 0; k < n / 4; k++) sides.push([2 * k + 1, n - 2 * k], [n - 2 * k - 1, 2 * k + 2]);
+    return sides;
+  }
+
+  /* ───────────── A minimal PDF writer ─────────────
+     `images` are the drawn pages (JPEG bytes and their size in pixels). Each sheet of the file has a size in points and
+     the pictures placed on it; for a print shop also the trim and bleed boxes, with crop marks outside them. */
+  function pdf(images, sheets, title) {
     const enc = new TextEncoder(), chunks = [], offsets = [];
     let size = 0;
     const push = part => { const b = typeof part === 'string' ? enc.encode(part) : part; chunks.push(b); size += b.length; };
     const begin = n => { offsets[n] = size; push(`${n} 0 obj\n`); };
-    const PT_W = 419.53, PT_H = 595.28;
+    const num = v => String(Math.round(v * 100) / 100);
+    const box = (x, y, w, h) => `[${num(x)} ${num(y)} ${num(x + w)} ${num(y + h)}]`;
     const utf16 = s => { let h = 'FEFF'; for (let i = 0; i < s.length; i++) h += s.charCodeAt(i).toString(16).padStart(4, '0'); return `<${h}>`; };
     push('%PDF-1.4\n'); push(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
-    const count = jpegs.length, first = 4;
+    const firstImage = 4, firstSheet = firstImage + images.length;
     begin(1); push(`<< /Type /Catalog /Pages 2 0 R /Lang (he-IL) /ViewerPreferences << /Direction /R2L >> >>\nendobj\n`);
-    begin(2); push(`<< /Type /Pages /Count ${count} /Kids [${jpegs.map((_, i) => `${first + i * 3} 0 R`).join(' ')}] >>\nendobj\n`);
+    begin(2); push(`<< /Type /Pages /Count ${sheets.length} /Kids [${sheets.map((_, i) => `${firstSheet + i * 2} 0 R`).join(' ')}] >>\nendobj\n`);
     begin(3); push(`<< /Title ${utf16(title)} /Creator (Daytripping) /Producer (Daytripping booklet) >>\nendobj\n`);
-    jpegs.forEach((j, i) => {
-      const page = first + i * 3, content = page + 1, image = page + 2;
-      begin(page); push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PT_W} ${PT_H}] /Resources << /XObject << /Im0 ${image} 0 R >> /ProcSet [/PDF /ImageC] >> /Contents ${content} 0 R >>\nendobj\n`);
-      const stream = `q ${PT_W} 0 0 ${PT_H} 0 0 cm /Im0 Do Q`;
-      begin(content); push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`);
-      begin(image); push(`<< /Type /XObject /Subtype /Image /Width ${PX_W} /Height ${PX_H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.length} >>\nstream\n`);
-      push(j); push('\nendstream\nendobj\n');
+    images.forEach((im, i) => {
+      begin(firstImage + i);
+      push(`<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.jpeg.length} >>\nstream\n`);
+      push(im.jpeg); push('\nendstream\nendobj\n');
     });
-    const total = first + count * 3, xref = size;
+    sheets.forEach((s, i) => {
+      const page = firstSheet + i * 2, content = page + 1;
+      let stream = s.place.map(p => `q ${num(p.w)} 0 0 ${num(p.h)} ${num(p.x)} ${num(p.y)} cm /Im${p.img} Do Q`).join('\n'), boxes = '';
+      if (s.trim) {
+        const t = s.trim, b = s.bleed, len = MARK * PT, lines = [];
+        boxes = ` /BleedBox ${box(t.x - b, t.y - b, t.w + 2 * b, t.h + 2 * b)} /TrimBox ${box(t.x, t.y, t.w, t.h)}`;
+        for (const [x, dx] of [[t.x, -1], [t.x + t.w, 1]]) for (const [y, dy] of [[t.y, -1], [t.y + t.h, 1]]) {
+          lines.push(`${num(x + dx * b)} ${num(y)} m ${num(x + dx * (b + len))} ${num(y)} l`, `${num(x)} ${num(y + dy * b)} m ${num(x)} ${num(y + dy * (b + len))} l`);
+        }
+        stream += `\nq 0 0 0 RG 0.3 w\n${lines.join('\n')}\nS Q`;
+      }
+      begin(page); push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(s.w)} ${num(s.h)}]${boxes} /Resources << /XObject << ${s.place.map(p => `/Im${p.img} ${firstImage + p.img} 0 R`).join(' ')} >> /ProcSet [/PDF /ImageC] >> /Contents ${content} 0 R >>\nendobj\n`);
+      begin(content); push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`);
+    });
+    const total = firstSheet + sheets.length * 2, xref = size;
     push(`xref\n0 ${total}\n0000000000 65535 f \n`);
     for (let n = 1; n < total; n++) push(String(offsets[n]).padStart(10, '0') + ' 00000 n \n');
     push(`trailer\n<< /Size ${total} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
     return new Blob(chunks, {type: 'application/pdf'});
   }
 
-  /* ───────────── The whole export ───────────── */
-  async function exportBooklet(content, {onProgress, signal} = {}) {
-    const stop = () => { if (signal && signal.aborted) throw Object.assign(new Error('aborted'), {aborted: true}); };
-    const report = (step, total, label) => onProgress && onProgress({step, total, label});
+  /* ───────────── Laying out a book ─────────────
+     Loads what the book needs, each picture no larger than it will be drawn on a page `pxW` pixels wide, and lays the
+     book out page by page: cover, contents, our places, the chapters (map, album pages, moments), the food, room for
+     more, back. Runs on the book's sheet (onSheet). */
+  async function compose(content, pxW, stop, report) {
     report(0, 1, 'טוענים את האיורים');
-    if (document.fonts && document.fonts.load) {
-      try { await Promise.all([document.fonts.load('400 16px "DT Sans"', 'אבג'), document.fonts.load('700 16px "DT Sans"', 'אבג'), document.fonts.load('700 16px "DT Serif"', 'אבג')]); } catch { /* the fallback fonts still read fine */ }
-    }
+    await fontsReady();
     const [journey, kitchen, stickers, grain] = await Promise.all([safeImage(content.assets.journey), safeImage(content.assets.kitchen), safeImage(content.assets.stickers), safeImage(content.assets.grain)]);
+    const perMm = pxW / W, pxH = Math.round(H * perMm);
     const boardImages = new Map(), boardItems = content.chapters.flatMap(c => c.pages.flat());
-    // the largest photo on a booklet page is ~100 mm (800 px at 200 dpi); many photos get smaller copies to spare memory
-    const photoSide = boardItems.filter(it => it.kind === 'photo').length > 12 ? 800 : 1100;
+    // each photo comes in at the size it is printed, so a book of hundreds of photos never holds them all at full size
     for (const it of boardItems) {
       stop();
       if (it.kind === 'sticker' && it.src && !boardImages.has(it.src)) boardImages.set(it.src, await safeImage(it.src));
-      else if (it.kind === 'photo' && !boardImages.has(it.url)) boardImages.set(it.url, await smallPhoto(it.url, photoSide));
+      else if (it.kind === 'photo' && !boardImages.has(it.url)) boardImages.set(it.url, await smallPhoto(it.url, Math.max(160, Math.min(2000, Math.round((it.w || .5) * BOARD_W * perMm * 1.15)))));
     }
-    for (const d of content.dishes) { stop(); if (d.img && !boardImages.has(d.img)) boardImages.set(d.img, await smallPhoto(d.img, 1000)); }
+    for (const d of content.dishes) { stop(); if (d.img && !boardImages.has(d.img)) boardImages.set(d.img, await smallPhoto(d.img, Math.max(200, Math.round(90 * perMm)))); }
     stop();
     report(0, 1, 'מכינים את הכריכות');
-    await fontsReady();
     const cover = content.cover || {tpl: 'art', book: content.book, back: {tpl: 'road'}, picture: {url: content.assets.journey}, assets: content.assets};
-    const sheet = {width: Math.round(PX_W / 2), height: Math.round(PX_H / 2), sh: H, B: H};
-    const [front, back] = await Promise.all([coverPictures(cover, 'front', PX_H, sheet), coverPictures(cover, 'back', PX_H, sheet)]);
+    // a map on the cover is framed for the A5 page in every size and preview, so it shows the same places everywhere
+    const sheet = {width: 583, height: Math.round(583 * H / W), sh: H, B: H};
+    const [front, back] = await Promise.all([coverPictures(cover, 'front', pxH, sheet), coverPictures(cover, 'back', pxH, sheet)]);
     const assets = {journey, kitchen, stickers, grain, cover, front, back};
     stop();
 
@@ -1213,7 +1273,6 @@
     }
     stop();
 
-    // layout: cover, contents, our places, the chapters (album pages and moments), the food, room for more, back
     const L = Layout(assets), starts = {};
     const mark = key => { starts[key] = L.pages.length + 1; };
     buildCover(L);
@@ -1223,23 +1282,68 @@
     if (content.dishes.length) { mark('food'); buildFoodCover(L, content); content.dishes.forEach((d, i) => buildDish(L, d, i, boardImages)); }
     for (let n = 0; (L.pages.length + 1) % 4; n++) buildNotesPage(L, assets, n);
     buildBack(L);
+    return {pages: L.pages, assets};
+  }
+  const stopper = signal => () => { if (signal && signal.aborted) throw Object.assign(new Error('aborted'), {aborted: true}); };
 
-    const total = L.pages.length, jpegs = [];
-    for (let i = 0; i < total; i++) {
-      stop();
-      report(i, total, `עמוד ${i + 1} מתוך ${total}`);
-      await new Promise(r => setTimeout(r, 0));      // let the progress bar paint
-      const canvas = renderPage(L.pages[i], total, assets);
-      jpegs.push(await toJPEG(canvas));
-      canvas.width = canvas.height = 1;
-    }
-    report(total, total, 'מרכיבים את קובץ ה־PDF');
-    await new Promise(r => setTimeout(r, 0));
-    return pdf(jpegs, content.title);
+  /* ───────────── The whole export ─────────────
+     content.print = {format: 'a5'|'a4', mode: 'pages'|'booklet', bleed, paper: 'warm'|'white'}:
+     pages, one book page to a page of the file (with bleed and crop marks for a print shop), or a booklet to print
+     at home on sheets twice as wide (A4 for an A5 book). */
+  async function exportBooklet(content, {onProgress, signal} = {}) {
+    const g = geometry(content.print), stop = stopper(signal), report = (step, total, label) => onProgress && onProgress({step, total, label});
+    return onSheet(g, async () => {
+      const pxW = Math.round(g.w / 25.4 * DPI), bpx = g.bleed ? Math.round(BLEED / 25.4 * DPI) : 0;
+      const {pages, assets} = await compose(content, pxW, stop, report);
+      const total = pages.length, images = [];
+      for (let i = 0; i < total; i++) {
+        stop();
+        report(i, total, `עמוד ${i + 1} מתוך ${total}`);
+        await new Promise(r => setTimeout(r, 0));      // let the progress bar paint
+        let canvas = renderPage(pages[i], total, assets, pxW);
+        if (bpx) { const bled = withBleed(canvas, bpx); canvas.width = canvas.height = 1; canvas = bled; }
+        images.push({jpeg: await toJPEG(canvas), w: canvas.width, h: canvas.height});
+        canvas.width = canvas.height = 1;
+      }
+      report(total, total, 'מרכיבים את קובץ ה־PDF');
+      await new Promise(r => setTimeout(r, 0));
+      const pw = g.w * PT, ph = g.h * PT;
+      let sheets;
+      if (g.booklet) {
+        // the true paper size, the pages meeting at its middle: where the sheet is folded
+        const sw = g.sheet[0] * PT, sh = g.sheet[1] * PT, y = (sh - ph) / 2;
+        sheets = impose(total).map(([left, right]) => ({w: sw, h: sh, place: [{img: left - 1, x: sw / 2 - pw, y, w: pw, h: ph}, {img: right - 1, x: sw / 2, y, w: pw, h: ph}]}));
+      }
+      else if (bpx) {
+        const b = bpx / DPI * 25.4 * PT, s = SLUG * PT;   // the bleed as drawn (whole pixels), in points
+        sheets = images.map((_, i) => ({w: pw + 2 * s, h: ph + 2 * s, place: [{img: i, x: s - b, y: s - b, w: pw + 2 * b, h: ph + 2 * b}], trim: {x: s, y: s, w: pw, h: ph}, bleed: b}));
+      } else sheets = images.map((_, i) => ({w: pw, h: ph, place: [{img: i, x: 0, y: 0, w: pw, h: ph}]}));
+      return pdf(images, sheets, content.title);
+    });
+  }
+
+  /* ───────────── The preview ─────────────
+     The book as it will print, small: one JPEG per page, in reading order, `width` pixels wide. */
+  async function previewBook(content, {onProgress, signal, width = 360} = {}) {
+    const g = geometry(content.print), stop = stopper(signal), report = (step, total, label) => onProgress && onProgress({step, total, label});
+    return onSheet(g, async () => {
+      const {pages, assets} = await compose(content, width, stop, report);
+      const total = pages.length, out = [];
+      for (let i = 0; i < total; i++) {
+        stop();
+        report(i, total, `עמוד ${i + 1} מתוך ${total}`);
+        await new Promise(r => setTimeout(r, 0));
+        const canvas = renderPage(pages[i], total, assets, width);
+        out.push(await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .86)));
+        canvas.width = canvas.height = 1;
+      }
+      return {pages: out, format: g.format, name: g.name, size: {w: g.w, h: g.h}, booklet: g.booklet, sheets: g.booklet ? total / 4 : total};
+    });
   }
 
   window.DaytrippingBooklet = Object.freeze({
-    export: exportBooklet, pageSize: {width: W, height: H}, cover: renderCover,
+    export: exportBooklet, preview: previewBook, impose, cover: renderCover,
+    FORMATS: Object.entries(FORMATS).map(([id, f]) => ({id, name: f.name, w: f.w, h: f.h})),
     CLOTHS: Object.entries(CLOTHS).map(([id, c]) => ({id, name: c.name, base: c.base, ink: c.ink, light: !!c.light})),
     FRONTS: Object.entries(FRONTS).map(([id, name]) => ({id, name})),
     BACKS: Object.entries(BACKS).map(([id, name]) => ({id, name}))

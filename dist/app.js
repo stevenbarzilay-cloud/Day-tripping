@@ -163,7 +163,7 @@
   const NOTE_TYPES = ['רגע קטן', 'ציטוט', 'סיפור', 'משהו מצחיק', 'לזכור'];
   const MAP_STYLES = ['vintage', 'pencil', 'watercolor', 'kraft', 'night'], MARKERS = ['pins', 'stamps', 'flags', 'hearts', 'dots'];
   /* The covers: a design for each side, the cloth of the cloth-bound designs, and the picture on the front.
-     More illustrations can join the list: a file in assets/ and a line here (fy: where its heart is, top to bottom). */
+     More illustrations can join the list: a file in the assets folder and a line here (fy: where its heart is, top to bottom). */
   const FRONT_TPLS = ['art', 'frame', 'label', 'map', 'postcard'], BACK_TPLS = ['road', 'stats', 'mosaic', 'quote', 'art'];
   const CLOTH_IDS = ['navy', 'rose', 'olive', 'ochre', 'linen'];
   const COVER_ARTS = [{id:'journey', src:'assets/journey.webp', name:'גשם בגליל', fy:.45}, {id:'kitchen', src:'assets/kitchen.webp', name:'במטבח', fy:.5}];
@@ -190,7 +190,7 @@
     board:{}, albumDay:'', albumAt:{}, dishAt:'',
     draft:{text:'', day:'', type:NOTE_TYPES[0], who:''},
     auto:{chapters:'date', select:'all', limit:12, captions:'chapter', moments:true, openers:true, per:DEFAULT_PER, plan:'mix'},
-    print:{format:'a5', mode:'pages', parts:{places:true, moments:true, food:true}},
+    print:{format:'a5', mode:'pages', bleed:false, paper:'warm', parts:{places:true, moments:true, food:true}},
     quiet:false, cursor:0
   });
   /* A fresh first book: the weekend in the north the app was made for. */
@@ -275,7 +275,7 @@
     out.auto = {chapters:auto.chapters === 'manual' ? 'manual' : 'date', select:auto.select === 'best' ? 'best' : 'all', limit:SELECT_LIMITS.includes(auto.limit) ? auto.limit : 12, captions:['chapter', 'date', 'none'].includes(auto.captions) ? auto.captions : 'chapter',
       moments:auto.moments !== false, openers:auto.openers !== false, per:clamp(Math.round(Number(auto.per)) || DEFAULT_PER, 1, 6), plan:PAGE_PLANS.includes(auto.plan) ? auto.plan : 'mix'};
     const parts = print.parts && typeof print.parts === 'object' ? print.parts : {};
-    out.print = {format:['a5', 'a4', 'square', 'landscape'].includes(print.format) ? print.format : 'a5', mode:print.mode === 'booklet' ? 'booklet' : 'pages',
+    out.print = {format:print.format === 'a4' ? 'a4' : 'a5', mode:print.mode === 'booklet' ? 'booklet' : 'pages', bleed:print.bleed === true, paper:print.paper === 'white' ? 'white' : 'warm',
       parts:{places:parts.places !== false, moments:parts.moments !== false, food:parts.food !== false}};
     out.quiet = !!s.quiet;
     out.cursor = Math.max(0, Math.min(LAST, Math.round(Number(s.cursor)) || 0));
@@ -1563,11 +1563,28 @@
     return [[state.chapters.length, 'פרקים'], [pages, 'עמודי אלבום'], [photos.length, 'תמונות'],
       ...(parts.moments ? [[state.notes.length, 'רגעים']] : []), ...(parts.food ? [[state.dishes.length, 'מנות']] : []), ...(parts.places ? [[state.places.filter(Geo.placed).length, 'מקומות במפה']] : [])];
   }
+  /* How the book goes on paper: its size, the way it prints and the tone of its pages, said in plain words. */
+  const PRINT_SIZES = [['a5', 'A5', '14.8×21'], ['a4', 'A4', '21×29.7']];
+  const PRINT_WAYS = [['booklet', 'חוברת בבית'], ['pages', 'עמוד אחרי עמוד']];
+  const PAPERS = [['warm', 'נייר חמים'], ['white', 'לבן, חוסך דיו']];
+  const sheetName = () => state.print.format === 'a4' ? 'A3' : 'A4';
+  function printHow() {
+    const p = state.print, size = p.format === 'a4' ? 'A4' : 'A5';
+    if (p.mode === 'booklet') return `חוברת ${size} מדפי ${sheetName()}: מדפיסים משני הצדדים (היפוך בצד הקצר), מקפלים את כל הדפים יחד באמצע ומהדקים בקפל.${p.format === 'a4' ? ' דפי A3 מדפיסים בדרך כלל בבית דפוס.' : ''}`;
+    return p.bleed ? `כל עמוד בדף ${size} משלו, ומסביב 3 מ״מ שוליים לחיתוך וסימני חיתוך, כמו שבית דפוס מבקש.` : `כל עמוד בדף ${size} משלו: לבית דפוס, לשירות אלבומים או לקריאה במסך.`;
+  }
+  const segment = (name, attr, list, value) => `<div class="dt-seg dt-seg-words">${list.map(([k, t]) => `<label><input type="radio" name="${name}" value="${k}" ${attr} ${value === k ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>`;
   function printPage(n) {
+    const p = state.print;
     return wrap(n, eyebrow('READY TO PRINT') +
-      `<h2>להדפיס<br>את הספר.</h2><p class="dt-lede">קובץ PDF מעוצב בגודל A5, מוכן להדפסה בבית או בבית דפוס.</p>
+      `<h2>להדפיס<br>את הספר.</h2><p class="dt-lede">קובץ PDF מעוצב, מוכן להדפסה בבית, בבית דפוס או בשירות אלבומים.</p>
        <div class="dt-page-content"><ul class="dt-print-summary">${bookletCounts().map(([k, t]) => `<li><b>${k}</b><span>${t}</span></li>`).join('')}</ul>
-         <div class="dt-controls">${button('הכנת קובץ להדפסה', 'export', 'accent')}</div>
+         <fieldset class="dt-field"><legend>הגודל של הספר</legend>${segment('psize', 'data-print-format', PRINT_SIZES.map(([k, a, cm]) => [k, `${a} <small dir="ltr">${cm} ס״מ</small>`]), p.format)}</fieldset>
+         <fieldset class="dt-field"><legend>איך מדפיסים?</legend>${segment('pway', 'data-print-mode', PRINT_WAYS, p.mode)}</fieldset>
+         ${p.mode === 'pages' ? `<label class="dt-preference"><input type="checkbox" data-print-bleed ${p.bleed ? 'checked' : ''}><span>שוליים לחיתוך וסימני חיתוך <span class="dt-small">לבית דפוס</span></span></label>` : ''}
+         <p class="dt-small" data-print-how>${printHow()}</p>
+         <fieldset class="dt-field"><legend>הרקע של העמודים</legend>${segment('ppaper', 'data-print-paper', PAPERS, p.paper)}</fieldset>
+         <div class="dt-controls">${button('איך הספר ייראה', 'preview', 'secondary')}${button('הכנת קובץ להדפסה', 'export', 'accent')}</div>
          <p class="dt-small">הקובץ נוצר במכשיר ולא נשלח לשום מקום.${nativeApp() ? ' הוא נשמר בתיקיית ההורדות של הטלפון.' : ''}</p>
          <div class="dt-controls">${button('לשנות מה נכנס לספר', 'goto:' + P.design, 'secondary')}</div>
          <p class="dt-hand-note">מה שצילמנו בדרך<br>יחזור אלינו על נייר.</p></div>`, '', 'PRINT');
@@ -2565,6 +2582,7 @@
   function closeDialog() {
     if (exporting) exporting.abort();
     stopFood();
+    closePreview();
     const overlay = $('dt-overlay');
     overlay.hidden = true; overlay.replaceChildren();
     const back = dialogReturn?.isConnected ? dialogReturn : bookmarkNav.querySelector('[aria-current=page]');
@@ -3331,7 +3349,7 @@
       <div class="dt-controls">${button('סגירה', 'close', 'secondary')}</div></div>`);
   }
 
-  /* ───────────── Booklet: the printed book, as a designed A5 PDF ───────────── */
+  /* ───────────── The printed book: a designed PDF, in A5 or A4, page by page or as a booklet ───────────── */
   const captionOf = day => state.auto.captions === 'none' ? '' : state.auto.captions === 'date' ? (chapterById(day)?.date ? dateText(chapterById(day).date) : chapterTitle(day)) : chapterTitle(day);
   /* The album pages as the family arranged them, one booklet page each (empty ones left out): plain data the booklet can draw. */
   function bookletBoard(day) {
@@ -3359,7 +3377,7 @@
     return {
       title:(b.title || 'Daytripping') + ' · Daytripping',
       book:{eyebrow:b.eyebrow, title:b.title, sub:b.sub, credit:bookCredit(), volume:VOLUMES[vol] || String(vol + 1), volumeHe:VOLUMES_HE[vol] || '', back:b.back.text},
-      parts,
+      parts, print:{format:state.print.format, mode:state.print.mode, bleed:state.print.bleed, paper:state.print.paper},
       counts:{chapters:state.chapters.length, photos:photos.length, places:list.filter(Geo.placed).length},
       chapters:state.chapters.map((c, i) => ({n:i + 1, title:c.title, sub:c.sub, date:c.date ? dateText(c.date) : '', pages:bookletBoard(c.id),
         opener:state.auto.openers && chapterPlaces(c.id).some(Geo.placed) ? {places:chapterPlaces(c.id).map((p, k) => ({n:k + 1, name:p.name, placed:Geo.placed(p)})), map:mapOf(chapterPlaces(c.id), c.view, 520, 470)} : null,
@@ -3401,33 +3419,110 @@
       return null;
     }
   }
+  /* The file's name says what it is: daytripping-a5-booklet.pdf, daytripping-a4-print.pdf (with bleed), daytripping-a5.pdf. */
+  const pdfName = () => `daytripping-${state.print.format}${state.print.mode === 'booklet' ? '-booklet' : state.print.bleed ? '-print' : ''}.pdf`;
+  /* What to do with the file, in the words of the way it was made. */
+  function printSteps() {
+    const p = state.print, size = p.format === 'a4' ? 'A4' : 'A5';
+    if (p.mode === 'booklet') return `<ol class="dt-steps"><li>מדפיסים על דפי ${sheetName()} <b>משני הצדדים</b>, עם <b>היפוך בצד הקצר</b>, בגודל אמיתי (100%).</li><li>מסדרים את הדפים לפי הסדר, מקפלים את כולם יחד באמצע.</li><li>מהדקים שתי סיכות בקפל. יש חוברת ${size}.</li></ol>`;
+    return p.bleed ? `<p class="dt-small">לבית הדפוס: עמודים בגודל ${size}, עם 3 מ״מ שוליים לחיתוך וסימני חיתוך.</p>` : `<p class="dt-small">כל עמוד בדף ${size} משלו.</p>`;
+  }
+  const progressInto = () => ({step, total, label}) => {
+    const status = $('dt-export-status'), bar = $('dt-export-bar');
+    if (status) status.textContent = label;
+    if (bar) bar.style.width = Math.round(step / Math.max(1, total) * 100) + '%';
+  };
   async function exportBooklet() {
     if (exporting || !window.DaytrippingBooklet) return;
-    const ctl = exporting = new AbortController();
-    openDialog(`<h2>מכינים את הספרון…</h2><p class="dt-small" id="dt-export-status" role="status">מתחילים</p><div class="dt-bar" aria-hidden="true"><span id="dt-export-bar"></span></div><div class="dt-controls">${button('ביטול', 'exportcancel', 'secondary')}</div>`);
+    const ctl = exporting = new AbortController(), name = pdfName();
+    closePreview();
+    openDialog(`<h2>מכינים את הספר…</h2><p class="dt-small" id="dt-export-status" role="status">מתחילים</p><div class="dt-bar" aria-hidden="true"><span id="dt-export-bar"></span></div><div class="dt-controls">${button('ביטול', 'exportcancel', 'secondary')}</div>`);
     try {
-      const blob = await DaytrippingBooklet.export(bookletContent(), {signal:ctl.signal, onProgress:({step, total, label}) => {
-        const status = $('dt-export-status'), bar = $('dt-export-bar');
-        if (status) status.textContent = label;
-        if (bar) bar.style.width = Math.round(step / Math.max(1, total) * 100) + '%';
-      }});
-      const savedAs = await saveToApp(blob, 'daytripping-booklet.pdf');
+      const blob = await DaytrippingBooklet.export(bookletContent(), {signal:ctl.signal, onProgress:progressInto()});
+      const savedAs = await saveToApp(blob, name);
       if (savedAs) {
         exporting = null;
-        openDialog(`<h2>הספרון מוכן</h2><p>הקובץ <b dir="ltr">${esc(savedAs)}</b> (${(blob.size / 1048576).toFixed(1)} MB) נשמר בתיקיית ההורדות במכשיר.</p><div class="dt-controls">${button('פתיחה', 'openpdf', 'accent')}${button('סגירה', 'close', 'secondary')}</div>`);
+        openDialog(`<h2>הספר מוכן</h2><p>הקובץ <b dir="ltr">${esc(savedAs)}</b> (${(blob.size / 1048576).toFixed(1)} MB) נשמר בתיקיית ההורדות במכשיר.</p>${printSteps()}<div class="dt-controls">${button('פתיחה', 'openpdf', 'accent')}${button('סגירה', 'close', 'secondary')}</div>`);
         return;
       }
       if (lastPdfUrl) URL.revokeObjectURL(lastPdfUrl);
       lastPdfUrl = URL.createObjectURL(blob);
       exporting = null;
       const link = document.createElement('a');
-      link.href = lastPdfUrl; link.download = 'daytripping-booklet.pdf';
+      link.href = lastPdfUrl; link.download = name;
       document.body.appendChild(link); link.click(); link.remove();
-      openDialog(`<h2>הספרון מוכן</h2><p>הקובץ <b dir="ltr">daytripping-booklet.pdf</b> (${(blob.size / 1048576).toFixed(1)} MB) נשמר במכשיר, בדרך כלל בתיקיית ההורדות. אם ההורדה לא התחילה, אפשר לשמור אותו מכאן.</p><div class="dt-controls"><a class="dt-button" href="${lastPdfUrl}" download="daytripping-booklet.pdf">שמירת הקובץ</a><a class="dt-button secondary" href="${lastPdfUrl}" target="_blank" rel="noopener">פתיחה בחלון חדש</a>${button('סגירה', 'close', 'secondary')}</div>`);
+      openDialog(`<h2>הספר מוכן</h2><p>הקובץ <b dir="ltr">${name}</b> (${(blob.size / 1048576).toFixed(1)} MB) נשמר במכשיר, בדרך כלל בתיקיית ההורדות. אם ההורדה לא התחילה, אפשר לשמור אותו מכאן.</p>${printSteps()}<div class="dt-controls"><a class="dt-button" href="${lastPdfUrl}" download="${name}">שמירת הקובץ</a><a class="dt-button secondary" href="${lastPdfUrl}" target="_blank" rel="noopener">פתיחה בחלון חדש</a>${button('סגירה', 'close', 'secondary')}</div>`);
     } catch (error) {
       exporting = null;
       if (error && error.aborted) { announce('הייצוא בוטל'); return; }
-      openDialog(`<h2>לא הצלחנו להכין את הספרון</h2><p>משהו השתבש בהכנת הקובץ. אפשר לנסות שוב; אם זה חוזר, כדאי להוריד את מספר התמונות או לנסות מחשב אחר.</p><div class="dt-controls">${button('לנסות שוב', 'export', 'accent')}${button('סגירה', 'close', 'secondary')}</div>`);
+      openDialog(`<h2>לא הצלחנו להכין את הספר</h2><p>משהו השתבש בהכנת הקובץ. אפשר לנסות שוב; אם זה חוזר, כדאי להוריד את מספר התמונות או לנסות מחשב אחר.</p><div class="dt-controls">${button('לנסות שוב', 'export', 'accent')}${button('סגירה', 'close', 'secondary')}</div>`);
+    } finally { if (exporting === ctl) exporting = null; }
+  }
+
+  /* ───────────── The book before it prints: every page as it will come out, spread by spread ───────────── */
+  let preview = null;   // {urls, spreads, at, name, format, booklet, sheets}
+  /* An open book in Hebrew: the cover alone, then pages in pairs (the even page on the right), then the back alone. */
+  function spreadsOf(n) {
+    const out = [[1]];
+    for (let i = 2; i < n; i += 2) out.push(i + 1 < n ? [i, i + 1] : [i]);
+    if (n > 1) out.push([n]);
+    return out;
+  }
+  function closePreview() {
+    if (!preview) return;
+    preview.urls.forEach(u => URL.revokeObjectURL(u));
+    preview = null;
+  }
+  function previewMarkup() {
+    const pv = preview, sp = pv.spreads[pv.at], n = pv.urls.length, last = pv.spreads.length - 1;
+    const where = sp.length > 1 ? `עמודים ${sp[0]}–${sp[1]} מתוך ${n}` : sp[0] === 1 ? 'הכריכה' : sp[0] === n ? 'הכריכה האחורית' : `עמוד ${sp[0]} מתוך ${n}`;
+    // tapping a page turns it: the right one back, the left one onwards (the last page alone, back)
+    const back = i => sp.length > 1 ? i === sp[0] : pv.at === last;
+    const page = i => `<button type="button" class="dt-pv-page" data-action="pvgo:${back(i) ? -1 : 1}" aria-label="${back(i) ? 'לעמודים הקודמים' : 'לעמודים הבאים'}"><img src="${pv.urls[i - 1]}" alt="עמוד ${i}"></button>`;
+    return `<div class="dt-preview" data-preview>
+      <h2>כך ייראה הספר</h2>
+      <p class="dt-small">${pv.name} · ${n} עמודים${pv.booklet ? ` · חוברת מ־${pv.sheets} דפי ${pv.format === 'a4' ? 'A3' : 'A4'}` : ''}${state.print.paper === 'white' ? ' · רקע לבן' : ''}</p>
+      <div class="dt-pv-stage"><div class="dt-pv-spread${sp.length > 1 ? '' : ' dt-pv-single'}">${sp.map(page).join('')}</div></div>
+      <div class="dt-pv-nav">
+        <button type="button" class="dt-button secondary" data-action="pvgo:-1" aria-label="לעמודים הקודמים" ${pv.at ? '' : 'disabled'}>${chevron.prev}הקודם</button>
+        <span role="status">${where}</span>
+        <button type="button" class="dt-button secondary" data-action="pvgo:1" aria-label="לעמודים הבאים" ${pv.at < last ? '' : 'disabled'}>הבא${chevron.next}</button></div>
+      <div class="dt-controls">${button('הכנת קובץ להדפסה', 'export', 'accent')}${button('סגירה', 'close', 'secondary')}</div></div>`;
+  }
+  /* Draw the spread again; the focus stays on the same kind of button (it is never left behind the dialog). */
+  function showPreview() {
+    const box = document.querySelector('[data-preview]');
+    if (!box) { openDialog(previewMarkup()); return; }
+    const had = box.contains(document.activeElement) ? document.activeElement : null;
+    const same = had && had.dataset.action ? `${had.classList.contains('dt-pv-page') ? '.dt-pv-page' : '.dt-pv-nav button'}[data-action="${had.dataset.action}"]` : '';
+    box.outerHTML = previewMarkup();
+    if (had) ((same && document.querySelector(`[data-preview] ${same}:not([disabled])`)) || document.querySelector('[data-preview] .dt-pv-nav button:not([disabled])'))?.focus();
+  }
+  function turnPreview(by) {
+    if (!preview) return;
+    const at = Math.max(0, Math.min(preview.spreads.length - 1, preview.at + by));
+    if (at === preview.at) return;
+    preview.at = at;
+    showPreview();
+    announce(document.querySelector('[data-preview] [role=status]')?.textContent || '');
+  }
+  async function openPreview() {
+    if (exporting || !window.DaytrippingBooklet || !DaytrippingBooklet.preview) return;
+    const ctl = exporting = new AbortController();
+    closePreview();
+    openDialog(`<h2>מכינים את הספר לתצוגה…</h2><p class="dt-small" id="dt-export-status" role="status">מתחילים</p><div class="dt-bar" aria-hidden="true"><span id="dt-export-bar"></span></div><div class="dt-controls">${button('ביטול', 'exportcancel', 'secondary')}</div>`);
+    try {
+      // a page as wide as it shows (half a spread), in device pixels, and never so large that a long book weighs much
+      const width = Math.round(Math.min(560, Math.max(240, Math.min(window.innerWidth * .44, window.innerHeight * .42) * (window.devicePixelRatio || 1))));
+      const book = await DaytrippingBooklet.preview(bookletContent(), {signal:ctl.signal, width, onProgress:progressInto()});
+      exporting = null;
+      if (ctl.signal.aborted) return;
+      preview = {urls:book.pages.map(b => URL.createObjectURL(b)), spreads:spreadsOf(book.pages.length), at:0, name:book.name, format:book.format, booklet:book.booklet, sheets:book.sheets};
+      openDialog(previewMarkup());
+    } catch (error) {
+      exporting = null;
+      if (error && error.aborted) { announce('התצוגה בוטלה'); return; }
+      openDialog(`<h2>לא הצלחנו להכין את התצוגה</h2><p>משהו השתבש. אפשר לנסות שוב, או להכין את הקובץ עצמו.</p><div class="dt-controls">${button('לנסות שוב', 'preview', 'accent')}${button('סגירה', 'close', 'secondary')}</div>`);
     } finally { if (exporting === ctl) exporting = null; }
   }
 
@@ -3694,6 +3789,8 @@
     else if (action === 'checkcopy') copyReport();
     else if (action === 'checkshare') shareReport();
     else if (action === 'export') exportBooklet();
+    else if (action === 'preview') openPreview();
+    else if (action === 'pvgo') turnPreview(Number(arg) || 0);
     else if (action === 'openpdf') { try { nativeApp()?.open(); } catch { announce('אפשר לפתוח את הקובץ מתיקיית ההורדות'); } }
     else if (action === 'exportcancel') { if (exporting) exporting.abort(); closeDialog(); }
     else if (BOARD_ACTIONS.has(action)) boardAction(action, args);
@@ -3740,6 +3837,19 @@
     }
     else if (t.hasAttribute('data-mapline')) { state.book.mapLine = t.checked; save(); invalidateMaps(); paintLooks(); }
     else if (t.dataset.part) { state.print.parts[t.dataset.part] = t.checked; save(); }
+    else if (t.hasAttribute('data-print-format')) {
+      state.print.format = t.value === 'a4' ? 'a4' : 'a5';
+      save(); refresh(); announce(state.print.format === 'a4' ? 'ספר A4, אותו עיצוב בגדול' : 'ספר A5');
+    }
+    else if (t.hasAttribute('data-print-mode')) {
+      state.print.mode = t.value === 'booklet' ? 'booklet' : 'pages';
+      save(); refresh(); announce(printHow());
+    }
+    else if (t.hasAttribute('data-print-bleed')) { state.print.bleed = t.checked; save(); refresh(); announce(printHow()); }
+    else if (t.hasAttribute('data-print-paper')) {
+      state.print.paper = t.value === 'white' ? 'white' : 'warm';
+      save(); announce(state.print.paper === 'white' ? 'העמודים יודפסו על רקע לבן, בלי גוון הנייר' : 'העמודים יודפסו עם גוון הנייר');
+    }
     else if (t.hasAttribute('data-style-all')) designAll = t.checked;
     else if (t.hasAttribute('data-quiet')) { state.quiet = t.checked; save(); announce(state.quiet || reduced.matches ? 'הדפים יתחלפו בלי תנועה' : 'הדפדוף התלת־ממדי פעיל'); }
     else if (t.hasAttribute('data-photo-input')) {
@@ -3815,6 +3925,8 @@
   document.addEventListener('keydown', e => {
     if (!$('dt-overlay').hidden) {
       if (e.key === 'Escape') closeDialog();
+      // looking through the book before it prints: the arrows turn its pages, the left one onwards as in a Hebrew book
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && preview && $('dt-overlay').querySelector('[data-preview]')) { e.preventDefault(); turnPreview(e.key === 'ArrowLeft' ? 1 : -1); }
       if (e.key === 'Tab') {
         const a = [...$('dt-overlay').querySelectorAll('button,input,select,textarea,a')].filter(el => !el.disabled), first = a[0], last = a[a.length - 1];
         if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }

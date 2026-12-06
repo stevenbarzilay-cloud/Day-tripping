@@ -13,7 +13,7 @@ dist = root / 'dist'
 html = (dist / 'index.html').read_text()
 css = (dist / 'style.css').read_text()
 app = (dist / 'app.js').read_text()
-scripts = {name: (dist / (name + '.js')).read_text() for name in ['paper', 'geo', 'map', 'booklet', 'album-layout']}
+scripts = {name: (dist / (name + '.js')).read_text() for name in ['paper', 'geo', 'map', 'booklet', 'album-layout', 'food']}
 
 def data_uri(path, mime):
     return 'data:%s;base64,%s' % (mime, base64.b64encode(path.read_bytes()).decode())
@@ -36,6 +36,10 @@ app = app.replace('  const pack2 = [', '  const STICKERS2_INLINE = %s;\n  const 
 for name in ['noto-hebrew', 'noto-serif-hebrew']:
     css = css.replace('assets/' + name + '.woff', data_uri(dist / 'assets' / (name + '.woff'), 'font/woff'))
 grain = data_uri(dist / 'assets' / 'paper-grain.png', 'image/png')
+# the painting the dish pictures follow (food.js), sent only with the family's own OpenAI key
+ref = 'assets/style/kitchen-ref.webp'
+assert ref in scripts['food']
+scripts['food'] = scripts['food'].replace(ref, data_uri(dist / ref, 'image/webp'))
 css = css.replace('assets/paper-grain.png', grain)
 app = app.replace('assets/paper-grain.png', grain)
 
@@ -47,8 +51,8 @@ import re
 html = re.sub(r'  <link rel="(manifest|icon|apple-touch-icon)"[^>]*>\n', '', html)
 html = re.sub(r'<script>\n  /\* Works offline.*?</script>\n', '', html, flags=re.S)
 html = html.replace('<script src="app.js"></script>', '<script>\n' + app + '\n</script>')
-# a preview page cannot reach the map servers, the location or the camera: say so once, and where they do work
-note = ('<div class="dt-preview-note" role="note">תצוגה מקדימה בלבד: כאן המפה, המיקום, המצלמה, ההצעות בסביבה ושמירת ה־PDF חסומים. '
+# a preview page cannot reach the map servers, the location, the camera or the recipe sources: say so once, and where they do work
+note = ('<div class="dt-preview-note" role="note">תצוגה מקדימה בלבד: כאן המפות, המיקום, המצלמה, חיפוש המתכונים ושמירת ה־PDF חסומים (התצוגה של הספר המודפס עובדת). '
         'באפליקציה לאנדרואיד ובאתר הם עובדים.<button type="button" aria-label="סגירת ההערה">✕</button></div>\n'
         '<style>.dt-preview-note{position:fixed;inset-inline:12px;bottom:12px;z-index:60;max-width:520px;margin:0 auto;background:#33363fe8;color:#fbf6e8;'
         'font:14px/1.45 system-ui,sans-serif;padding-block:9px;padding-inline:14px 44px;border-radius:10px;box-shadow:0 4px 14px #0003}'
