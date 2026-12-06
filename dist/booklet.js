@@ -308,7 +308,11 @@
   function buildPlaces(L, content, mapCanvas) {
     L.start('OUR PLACES', headBlock('WHERE WE WERE', ['המקומות', 'שלנו.']));
     const p = L.page, y0 = p.y;
-    const mh = mapCanvas ? Math.min(84, CW * mapCanvas.height / mapCanvas.width) : 0;
+    const rows = content.places.map(s => ({s, noteLines:(() => { font(scratch, 3.4); scratch.direction = hasHebrew(s.note) ? 'rtl' : 'ltr'; return s.note ? wrap(scratch, s.note, CW - 16) : []; })()}));
+    // a short list fits under the map on the same page: the map gives up a little height for it
+    const listH = rows.reduce((sum, r, i) => sum + (i && r.s.chapter === rows[i - 1].s.chapter ? 0 : 8) + 8 + r.noteLines.length * 4.6 + 1.2, 0);
+    const natural = mapCanvas ? Math.min(84, CW * mapCanvas.height / mapCanvas.width) : 0, room = H - 24 - y0 - 9 - listH;
+    const mh = mapCanvas ? (room >= 58 && room < natural ? room : natural) : 0;
     if (mapCanvas) {
       p.draws.push(ctx => {
         shadowed(ctx, () => { ctx.fillStyle = '#fffdf6'; roundRect(ctx, M - 1.5, y0 - 1.5, CW + 3, mh + 3, 1.2); ctx.fill(); }, 2.2, .9, .22);
@@ -317,12 +321,12 @@
         ctx.restore();
         ctx.strokeStyle = '#0000001f'; ctx.lineWidth = .25; roundRect(ctx, M, y0, CW, mh, .8); ctx.stroke();
         tape(ctx, M + 16, y0 - .5, 20, 6, -5, C.sand); tape(ctx, W - M - 16, y0 + mh + .5, 20, 6, -5, C.blueSoft);
-        text(ctx, '© OpenStreetMap', M + 1.8, y0 + mh - 1.4, {size: 2, family: 'caps', color: '#4a4437', alpha: .85});
+        text(ctx, '© OpenStreetMap', W - M - 1.8, y0 + mh - 1.4, {size: 2, family: 'caps', color: '#4a4437', alpha: .85, align: 'right'});
       });
       p.y = y0 + mh + 9;
     }
     let chapter = null;
-    content.places.forEach(s => {
+    rows.forEach(({s, noteLines}) => {
       if (s.chapter !== chapter) {
         chapter = s.chapter;
         L.room(19);
@@ -330,7 +334,6 @@
         L.draw(ctx => text(ctx, name, W - M, yy, {size: 4.6, weight: 700, family: 'serif', color: C.blueDeep}));
         L.page.y += 8;
       }
-      const noteLines = (() => { font(scratch, 3.4); scratch.direction = hasHebrew(s.note) ? 'rtl' : 'ltr'; return s.note ? wrap(scratch, s.note, CW - 16) : []; })();
       const h = 8 + noteLines.length * 4.6;
       L.room(h);
       const pg = L.page, yy = pg.y;
@@ -341,6 +344,45 @@
         ctx.save(); ctx.strokeStyle = C.lineSoft; ctx.lineWidth = .3; ctx.beginPath(); ctx.moveTo(M, yy + h - .8); ctx.lineTo(W - M, yy + h - .8); ctx.stroke(); ctx.restore();
       });
       pg.y += h + 1.2;
+    });
+  }
+
+  /* A line of text cut to a width, with an ellipsis. */
+  function clipTo(str, width, size, opts) {
+    font(scratch, size, opts); scratch.direction = hasHebrew(str) ? 'rtl' : 'ltr';
+    if (scratch.measureText(str).width <= width) return str;
+    let t = String(str);
+    while (t.length > 1 && scratch.measureText(t + '…').width > width) t = t.slice(0, -1);
+    return t.trim() + '…';
+  }
+  /* The page that opens a chapter: its number and title, the map of its places as the family framed it, and the places,
+     numbered as on the map. */
+  function buildOpener(L, ch, mapCanvas) {
+    const o = ch.opener, title = fitLines(ch.title, 14, 8, CW - 22, 2, {weight: 700, family: 'serif'});
+    const meta = [ch.sub && ch.sub !== ch.title ? ch.sub : '', ch.date].filter(Boolean).join(' · ');
+    const list = o.places.slice(0, 14), cols = list.length > 5 ? 2 : 1, rows = Math.ceil(list.length / cols);
+    const top = 18, lead = title.size * 1.14, titleY = top + 13;
+    const mapY = titleY + (title.lines.length - 1) * lead + (meta ? 12 : 7);
+    const mapH = Math.max(70, H - 27 - rows * 6.4 - 9 - mapY);
+    L.start('CHAPTER ' + pad2(ch.n), null);
+    L.draw(ctx => {
+      text(ctx, 'CHAPTER ' + pad2(ch.n) + ' · WHERE WE WERE', W - M, top, {size: 2.7, family: 'caps', color: C.roseDeep, tracking: 1.1, align: 'right'});
+      text(ctx, pad2(ch.n), M, titleY + 1, {size: 17, style: 'italic', family: 'latin', color: '#e2cdc4', align: 'left'});
+      title.lines.forEach((l, i) => text(ctx, l, W - M, titleY + i * lead, {size: title.size, weight: 700, family: 'serif', color: C.ink, align: 'right'}));
+      if (meta) text(ctx, clipTo(meta, CW - 22, 3.7), W - M, titleY + (title.lines.length - 1) * lead + 7, {size: 3.7, color: C.muted, align: 'right'});
+      shadowed(ctx, () => { ctx.fillStyle = '#fffdf6'; roundRect(ctx, M - 2.2, mapY - 2.2, CW + 4.4, mapH + 4.4, 1.2); ctx.fill(); }, 2.6, 1.1, .24);
+      ctx.save(); roundRect(ctx, M, mapY, CW, mapH, .8); ctx.clip();
+      if (mapCanvas) coverFit(ctx, mapCanvas, M, mapY, CW, mapH); else { ctx.fillStyle = C.sandSoft; ctx.fillRect(M, mapY, CW, mapH); }
+      ctx.restore();
+      ctx.strokeStyle = '#0000001f'; ctx.lineWidth = .25; roundRect(ctx, M, mapY, CW, mapH, .8); ctx.stroke();
+      tape(ctx, M + 15, mapY - .6, 22, 6.5, -6, C.sand); tape(ctx, W - M - 15, mapY + mapH + .6, 22, 6.5, -6, C.blueSoft);
+      text(ctx, '© OpenStreetMap', W - M - 1.8, mapY + mapH - 1.6, {size: 2, family: 'caps', color: '#4a4437', alpha: .85, align: 'right'});
+      const ly = mapY + mapH + 10.5, colW = CW / cols;
+      list.forEach((pl, i) => {
+        const c = Math.floor(i / rows), r = i % rows, x = W - M - c * colW, yy = ly + r * 6.4;
+        text(ctx, pad2(pl.n), x, yy, {size: 4.4, style: 'italic', family: 'latin', color: pl.placed ? C.roseDeep : '#a8a39a', align: 'right'});
+        text(ctx, clipTo(pl.name, colW - 13, 3.8, {weight: 700}), x - 8.5, yy, {size: 3.8, weight: 700, color: C.ink, align: 'right'});
+      });
     });
   }
 
@@ -671,9 +713,16 @@
     const assets = {journey, kitchen, stickers, grain};
     stop();
 
-    report(0, 1, 'מצלמים את המפה');
+    report(0, 1, 'מצלמים את המפות');
     let mapCanvas = null;
     if (content.map) { try { mapCanvas = await content.map(); } catch { mapCanvas = null; } }
+    const openerMaps = [];
+    for (const ch of content.chapters) {
+      stop();
+      let canvas = null;
+      if (ch.opener && ch.opener.map) { try { canvas = await ch.opener.map(); } catch { canvas = null; } }
+      openerMaps.push(canvas);
+    }
     stop();
 
     // layout: cover, contents, our places, the chapters (album pages and moments), the food, room for more, back
@@ -682,7 +731,7 @@
     buildCover(L, content);
     buildContents(L, content, starts);
     if (content.places.length) { mark('places'); buildPlaces(L, content, mapCanvas); }
-    content.chapters.forEach((ch, i) => { mark('ch' + i); buildChapter(L, ch, boardImages, assets); });
+    content.chapters.forEach((ch, i) => { mark('ch' + i); if (ch.opener) buildOpener(L, ch, openerMaps[i]); buildChapter(L, ch, boardImages, assets); });
     if (content.dishes.length) { mark('food'); buildFoodCover(L, content); content.dishes.forEach((d, i) => buildDish(L, d, i, boardImages)); }
     for (let n = 0; (L.pages.length + 1) % 4; n++) buildNotesPage(L, assets, n);
     buildBack(L, assets, content);

@@ -161,11 +161,11 @@
     grocery:makeItems(['חלב','סקוויזים','פסטה','פטריות','שמנת','שום','חמאה','גבינה קשה צמחונית','לחם','אבוקדו','עגבניות','מלפפון','קמח','ביצים','אבקת אפייה','קקאו','שוקולד'])
   });
   const NOTE_TYPES = ['רגע קטן', 'ציטוט', 'סיפור', 'משהו מצחיק', 'לזכור'];
-  const MAP_STYLES = ['vintage'], MARKERS = ['pins'];
+  const MAP_STYLES = ['vintage', 'pencil', 'watercolor', 'kraft', 'night'], MARKERS = ['pins', 'stamps', 'flags', 'hearts', 'dots'];
   const blankBook = info => ({
     version:6,
     book:{eyebrow:String(info.eyebrow || 'OUR TRAVEL JOURNAL'), title:String(info.title || 'הטיול שלנו'), sub:String(info.sub || ''), who:String(info.who || ''), when:String(info.when || ''),
-      cover:{tpl:'art', art:'journey'}, back:{tpl:'road', text:''}, mapStyle:'vintage', marker:'pins'},
+      cover:{tpl:'art', art:'journey'}, back:{tpl:'road', text:''}, mapStyle:'vintage', marker:'pins', mapLine:true},
     chapters:Array.isArray(info.chapters) && info.chapters.length ? info.chapters : [{id:uid(), title:'היום הראשון', sub:'', date:''}],
     places:[], notes:[], dishes:[],
     lists:{pack:[], morning:[], grocery:[], pharmacy:[]},
@@ -218,10 +218,15 @@
     const b = s.book && typeof s.book === 'object' ? s.book : {};
     out.book = {eyebrow:str(b.eyebrow, 80), title:str(b.title, 80) || 'הטיול שלנו', sub:str(b.sub, 200), who:str(b.who, 120), when:str(b.when, 80),
       cover:{tpl:'art', art:'journey', ...(b.cover && typeof b.cover === 'object' ? b.cover : {})}, back:{tpl:'road', text:'', ...(b.back && typeof b.back === 'object' ? b.back : {})},
-      mapStyle:MAP_STYLES.includes(b.mapStyle) ? b.mapStyle : 'vintage', marker:MARKERS.includes(b.marker) ? b.marker : 'pins'};
+      mapStyle:MAP_STYLES.includes(b.mapStyle) ? b.mapStyle : 'vintage', marker:MARKERS.includes(b.marker) ? b.marker : 'pins', mapLine:b.mapLine !== false};
     const seen = new Set();
     out.chapters = (Array.isArray(s.chapters) ? s.chapters : []).filter(c => c && typeof c.id === 'string' && c.id && !seen.has(c.id) && seen.add(c.id))
-      .map(c => ({id:c.id, title:str(c.title, 60) || 'פרק', sub:str(c.sub, 120), date:/^\d{4}-\d{2}-\d{2}$/.test(c.date || '') ? c.date : ''}));
+      .map(c => {
+        const ch = {id:c.id, title:str(c.title, 60) || 'פרק', sub:str(c.sub, 120), date:/^\d{4}-\d{2}-\d{2}$/.test(c.date || '') ? c.date : ''}, v = c.view;
+        // the framing the family chose for the chapter's map
+        if (v && [v.cx, v.cy, v.zoom, v.w].every(Number.isFinite)) ch.view = {cx:v.cx, cy:clamp(v.cy, 0, 1), zoom:clamp(v.zoom, 3, 18), w:clamp(v.w, 40, 4000)};
+        return ch;
+      });
     if (!out.chapters.length) out.chapters = [{id:uid(), title:'היום הראשון', sub:'', date:''}];
     const ok = id => out.chapters.some(c => c.id === id) ? id : out.chapters[0].id;
     out.places = (Array.isArray(s.places) ? s.places : []).filter(x => x && typeof x.id === 'string').map(x => {
@@ -371,7 +376,7 @@
           host.appendChild(probe);
           const r = probe.getBoundingClientRect();
           host.removeChild(probe);
-          if (r.width > 40 && r.height > 40) url = DaytrippingMap.renderStill(key, mapData(key), r.width, r.height);
+          if (r.width > 40 && r.height > 40) url = DaytrippingMap.renderStill(key, mapData(key), r.width, r.height, key.startsWith('chapter:') ? chapterById(key.slice(8))?.view : null);
         }
       }
     }
@@ -414,7 +419,7 @@
   function placeRow(p, i, sel) {
     const placed = Geo.placed(p);
     return `<li class="dt-stop ${sel === p.id ? 'selected' : ''} ${placed ? '' : 'unplaced'}" data-stop="${p.id}">
-      <button type="button" class="dt-stop-main" data-action="place:${p.id}"><span class="dt-route-n">${String(i + 1).padStart(2, '0')}</span><span class="dt-stop-text"><strong>${esc(p.name)}</strong><span class="dt-small">${[chapterTitle(p.chapter), placed ? '' : 'עוד לא סומן במפה', p.note].filter(Boolean).map(esc).join(' · ')}</span></span></button>
+      <button type="button" class="dt-stop-main" data-action="place:${p.id}"><span class="dt-route-n">${String(i + 1).padStart(2, '0')}</span>${p.sticker && stickerById[p.sticker] ? `<span class="dt-stop-sticker" aria-hidden="true">${stickerEl(stickerById[p.sticker], false)}</span>` : ''}<span class="dt-stop-text"><strong>${esc(p.name)}</strong><span class="dt-small">${[chapterTitle(p.chapter), placed ? '' : 'עוד לא סומן במפה', p.note].filter(Boolean).map(esc).join(' · ')}</span></span></button>
       <span class="dt-stop-tools" ${sel === p.id ? '' : 'hidden'}>
         <button type="button" data-action="placeedit:${p.id}" aria-label="עריכת המקום ${esc(p.name)}">${icons.edit}עריכה</button>
         <button type="button" data-action="placeput:${p.id}">${placed ? 'הזזה במפה' : 'סימון במפה'}</button>
@@ -430,12 +435,14 @@
       ${r.results.map((x, i) => `<div class="dt-result ${selectedId === 'r' + i ? 'selected' : ''}" data-result="r${i}"><div class="dt-result-text"><strong>${esc(x.name)}</strong><div class="dt-small">${esc(x.detail.slice(0, 100))}</div></div><div class="dt-result-tools"><button type="button" data-action="resultshow:${i}">במפה</button><button type="button" data-action="resultadd:${i}">שמירה</button></div></div>`).join('')}`;
   }
   function placesPage(n) {
-    const list = orderedPlaces();
+    const list = shownPlaces(), cur = validChapter(state.albumDay);
+    const chips = state.chapters.length > 1 ? `<div class="dt-chips dt-place-chips" role="group" aria-label="אילו מקומות להראות"><button type="button" data-action="placesall" aria-pressed="${placesAll}">כל הספר</button>${state.chapters.map(c => `<button type="button" data-action="placeschapter:${esc(c.id)}" aria-pressed="${!placesAll && c.id === cur}">${esc(c.title)}</button>`).join('')}</div>` : '';
     return wrap(n, `<div class="dt-route-head">${eyebrow('WHERE WE WERE')}<h2>המקומות<br>שלנו.</h2></div>
-       ${mapSlot('places', 'dt-map-route')}
+       ${chips}${mapSlot('places', 'dt-map-route')}
        <div class="dt-page-content"><div class="dt-here" data-here>${hereHTML()}</div>
-         ${list.length ? `<p class="dt-small dt-hint">נגעו במקום כדי לערוך אותו או להזיז אותו במפה. המקומות של כל פרק מצוירים במפה שפותחת אותו באלבום.</p><ol class="dt-stops">${list.map((p, i) => placeRow(p, i, selectedId)).join('')}</ol>`
-           : '<p class="dt-small">עוד לא שמרנו מקומות. חפשו מקום, סמנו אותו במפה, או שמרו את המקום שבו אתם עכשיו.</p>'}
+         ${list.length ? `<p class="dt-small dt-hint">נגעו במקום כדי לערוך אותו, לתת לו מדבקה או להזיז אותו במפה.${state.auto.openers ? ' המקומות של כל פרק מצוירים גם במפה שפותחת אותו באלבום.' : ''}</p><ol class="dt-stops">${list.map((p, i) => placeRow(p, i, selectedId)).join('')}</ol>`
+           : placesAll ? '<p class="dt-small">עוד לא שמרנו מקומות. חפשו מקום, סמנו אותו במפה, או שמרו את המקום שבו אתם עכשיו.</p>'
+           : `<p class="dt-small">בפרק ״${esc(chapterTitle(cur))}״ עוד אין מקומות. חפשו מקום, סמנו אותו במפה, או שמרו את המקום שבו אתם עכשיו.</p>`}
          <div class="dt-addstop"><h3>להוסיף מקום</h3><label class="dt-field"><span>מקומות חדשים נכנסים לפרק</span>${selectChapter(validChapter(state.albumDay), 'data-upload-day aria-label="הפרק של המקומות החדשים"')}</label>${searchBlock()}
            <div class="dt-controls">${button('סימון במפה', 'addplace', 'secondary')}</div>
            <p class="dt-small">המפה והחיפוש של OpenStreetMap. משהו לא עובד? <button type="button" class="dt-link" data-action="syscheck">בדיקת מערכת</button></p></div></div>`, 'dt-route-page', 'OUR PLACES');
@@ -747,7 +754,7 @@
       : 'גוררים כדי להזיז. נגיעה בפריט פותחת גודל, סיבוב והעברה לעמוד אחר.';
     const i = pageIndex(day), count = b.pages.length;
     return `<div class="dt-pager" role="group" aria-label="העמודים של הפרק ${esc(chapterTitle(day))}">
-        <button type="button" class="dt-pager-turn" data-action="apage:prev" aria-label="העמוד הקודם"${i ? '' : ' disabled'}>${PAGER_ARROW.prev}</button>
+        <button type="button" class="dt-pager-turn" data-action="apage:prev" aria-label="${i || !openerOn() ? 'העמוד הקודם' : 'המפה שפותחת את הפרק'}"${i || openerOn() ? '' : ' disabled'}>${PAGER_ARROW.prev}</button>
         <span class="dt-pager-now">עמוד <b>${i + 1}</b> מתוך ${count}<small data-pager-look>${pagerLook(pg)}</small></span>
         <button type="button" class="dt-pager-turn" data-action="apage:next" aria-label="העמוד הבא"${i < count - 1 ? '' : ' disabled'}>${PAGER_ARROW.next}</button>
         <button type="button" class="dt-pager-add" data-action="apage:new" aria-label="עמוד חדש אחרי העמוד הזה">+ עמוד</button>
@@ -766,6 +773,7 @@
   }
   function albumPage(n, day = state.albumDay) {
     syncBoard(day);
+    if (albumOpener && openerOn()) return openerPage(n, day);
     const b = dayBoard(day), i = pageIndex(day), pg = b.pages[i], count = b.pages.length;
     const items = pg.items.slice().sort((p, q) => p.z - q.z);
     const empty = i ? 'עמוד ריק.<br>העבירו אליו תמונות מ״כל העמודים״,<br>או הוסיפו משהו חדש.' : 'העמוד ריק.<br>הוסיפו מדבקה, טקסט, רשימה או תמונה.';
@@ -1060,6 +1068,7 @@
     }
     else if (action === 'apage') {
       const b = dayBoard(day), i = pageIndex(day);
+      if (args[0] === 'prev' && !i && openerOn()) { openOpener(); return; }
       if (args[0] === 'prev') showPage(day, i - 1);
       else if (args[0] === 'next') showPage(day, i + 1);
       else if (args[0] === 'new') { b.pages.splice(i + 1, 0, newPage(styleFor(b.plan, i + 1))); showPage(day, i + 1); }
@@ -1189,6 +1198,7 @@
          <p class="dt-small">״מתחלף״ מחליף עיצוב מעמוד לעמוד: תמונה מובילה, קולאז׳ ופסיפס. ההגדרה חלה על תמונות חדשות בכל הפרקים.</p>
          <label class="dt-preference"><input type="checkbox" data-auto="captions" ${a.captions !== 'none' ? 'checked' : ''}>שם הפרק בשוליים של כל תמונה</label>
          <label class="dt-preference"><input type="checkbox" data-auto="moments" ${a.moments ? 'checked' : ''}>רגע שכותבים נכנס לבד לעמוד של הפרק שלו</label>
+         <label class="dt-preference"><input type="checkbox" data-auto="openers" ${a.openers ? 'checked' : ''}>כל פרק נפתח במפה של המקומות שלו</label>
          <div class="dt-controls">${button('לסדר את כל האלבום מחדש', 'autoall', 'secondary')}${button('לאלבום', 'goto:' + P.album, 'accent')}</div>
          <p class="dt-small">״לסדר מחדש״ מחלק את התמונות של כל פרק לעמודים לפי ההגדרות כאן. סידור שעשיתם ביד מתחלף; מדבקות, טקסטים ורגעים נשארים בעמודים שלהם.</p></div>`, '', 'THE AUTOMATIC ALBUM');
   }
@@ -1202,8 +1212,11 @@
        <div class="dt-page-content">
          <div class="dt-mini-cover" aria-hidden="true"><img src="${assets.journey}" alt=""><span>${b.eyebrow ? `<small>${esc(b.eyebrow)}</small>` : ''}<b class="${HE.test(b.title) ? 'dt-he' : ''}"><bdi>${esc(b.title)}</bdi></b><i>${esc(bookCredit())}</i></span></div>
          <div class="dt-controls">${button('פרטי הספר והכריכה', 'bookinfo', 'secondary')}</div>
+         <h3>המפות</h3>
+         <p class="dt-small">סגנון ${esc(styleName())}, המקומות מסומנים ב${esc(markerName())}${state.book.mapLine ? ' וקו מקווקו ביניהם' : ''}.${state.auto.openers ? ' כל פרק נפתח במפה של המקומות שלו.' : ''}</p>
+         <div class="dt-controls">${button('עיצוב המפה', 'mapdesign', 'secondary')}</div>
          <h3>מה נכנס לספר?</h3>
-         <p class="dt-small">תמיד: הכריכה, תוכן העניינים, ועמודי האלבום של כל פרק.</p>
+         <p class="dt-small">תמיד: הכריכה, תוכן העניינים, ועמודי האלבום של כל פרק${state.auto.openers ? ' (כל אחד אחרי המפה שפותחת אותו)' : ''}.</p>
          ${PARTS.map(([k, t, hint]) => `<label class="dt-preference"><input type="checkbox" data-part="${k}" ${parts[k] ? 'checked' : ''}><span><b>${t}</b> <span class="dt-small">${hint}</span></span></label>`).join('')}
          <div class="dt-controls">${button('להדפסה', 'goto:' + P.print, 'accent')}</div></div>`, '', 'DESIGN');
   }
@@ -1671,6 +1684,7 @@
   const Geo = window.DaytrippingGeo, MapKit = window.DaytrippingMap;
   let selectedId = null, placing = null, here = null, hereState = '', hereJob = 0;
   let search = {q:'', status:'idle', results:[]}, searchCtl = null;
+  let placesAll = true, albumOpener = false;     // the places page shows the whole book or the current chapter; the album shows a chapter's map or its pages
   const chapterIndex = id => state.chapters.findIndex(c => c.id === id);
   /* The places in the order of the journey: chapter by chapter, and in a chapter in the order they were saved. */
   const orderedPlaces = () => state.places.map((p, i) => ({p, i})).sort((a, b) => (chapterIndex(a.p.chapter) - chapterIndex(b.p.chapter)) || (a.i - b.i)).map(x => x.p);
@@ -1683,29 +1697,64 @@
     if (currentSpread?.querySelector(`[data-page="${P.places}"]`)) refresh();
   }
 
-  /* ── the data the maps draw: the main map shows every place, a chapter's map only its own ── */
+  /* The places the places page shows: the whole book, or the chapter that is open. */
+  const shownPlaces = () => { const cur = validChapter(state.albumDay); return orderedPlaces().filter(p => placesAll || p.chapter === cur); };
+  const chapterPlaces = id => orderedPlaces().filter(p => p.chapter === id);
+
+  /* Sticker pictures for the markers, loaded once; the maps draw a sticker as soon as its picture is ready. */
+  const stickerArt = new Map();
+  function loadStickerArt(id) {
+    const s = stickerById[id];
+    if (!s) return Promise.resolve(null);
+    let a = stickerArt.get(id);
+    if (!a) {
+      const img = new Image();
+      a = {img, ready:false};
+      a.done = new Promise(resolve => {
+        img.onload = () => {
+          const cw = s.sprite ? img.naturalWidth / 3 : img.naturalWidth, chh = s.sprite ? img.naturalHeight / 2 : img.naturalHeight;
+          Object.assign(a, {ready:true, sx:s.sprite ? (s.index % 3) * cw : 0, sy:s.sprite ? Math.floor(s.index / 3) * chh : 0, sw:cw, sh:chh});
+          invalidateMaps(); resolve(a);
+        };
+        img.onerror = () => resolve(null);
+      });
+      img.src = s.src || 'assets/stickers.webp';
+      stickerArt.set(id, a);
+    }
+    return a.done;
+  }
+  const stickerArtOf = id => { const a = stickerArt.get(id); if (a) return a.ready ? a : null; loadStickerArt(id); return null; };
+
+  /* ── the data the maps draw: the places map shows the book (or one chapter); a chapter's map only its own ── */
   function mapData(key) {
-    const main = key === 'places', only = key.startsWith('chapter:') ? key.slice(8) : null;
-    const list = orderedPlaces().filter(p => !only || p.chapter === only), line = list.filter(Geo.placed);
+    const main = key === 'places', b = state.book;
+    const list = main ? shownPlaces() : chapterPlaces(key.slice(8));
     return {
-      stops: list.map((p, i) => ({id:p.id, n:i + 1, name:p.name, lat:p.lat, lon:p.lon, state:'next'})),
-      path: line.length > 1 ? line.map(p => [p.lat, p.lon]) : null,
-      approx: true, passedIdx: null,
-      suggestions: main ? search.results.map((x, i) => ({id:'r' + i, lat:x.lat, lon:x.lon, cat:'search', name:x.name})) : [],
-      selectedId: main ? selectedId : null,
-      us: main && here ? {lat:here.lat, lon:here.lon, accuracy:here.accuracy, live:true} : null,
-      placing: main && placing ? {label:placing.id ? `נגעו במפה כדי לסמן את ״${(state.places.find(x => x.id === placing.id) || {}).name || 'המקום'}״` : 'נגעו במפה במקום שרוצים לשמור'} : null
+      places:list.map((p, i) => ({id:p.id, n:i + 1, name:p.name, lat:p.lat, lon:p.lon, sticker:p.sticker || ''})),
+      style:b.mapStyle, marker:b.marker, line:b.mapLine, sticker:stickerArtOf,
+      results:main ? search.results.map((x, i) => ({id:'r' + i, lat:x.lat, lon:x.lon, name:x.name})) : [],
+      selectedId:main ? selectedId : null,
+      us:main && here ? {lat:here.lat, lon:here.lon, accuracy:here.accuracy} : null,
+      placing:main && placing ? {label:placing.id ? `נגעו במפה כדי לסמן את ״${(state.places.find(x => x.id === placing.id) || {}).name || 'המקום'}״` : 'נגעו במפה במקום שרוצים לשמור'} : null
     };
   }
+  const palette = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.5-2.2-.6-1.4.3-2.8 1.8-2.8H18a3 3 0 0 0 3-3c0-5-4-10-9-10z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10" cy="7" r="1.2"/><circle cx="15" cy="7" r="1.2"/></svg>';
   function mountMaps() {
     if (!MapKit || !currentSpread) return;
     currentSpread.querySelectorAll('.dt-map[data-map]').forEach(slot => {
-      const key = slot.dataset.map, main = key === 'places';
-      MapKit.create(slot, {
-        key, label:main ? 'מפת המקומות שלנו' : 'מפת הפרק', data:() => mapData(key),
-        onPin:main ? (id => select(id, {fromMap:true})) : null,
-        onTap:main ? placeAt : null, onCancelPlacing:cancelPlacing, onMove:main ? movePlace : null,
-        controls:main ? [{label:'המקום שלנו עכשיו', svg:icons.locate, onClick:() => locateOnce(), pressed:() => !!here}] : []
+      const key = slot.dataset.map, main = key === 'places', chapter = main ? null : chapterById(key.slice(8));
+      if (!main && !chapter) return;
+      MapKit.create(slot, main ? {
+        key, label:'מפת המקומות שלנו', data:() => mapData(key),
+        onPin:id => select(id, {fromMap:true}), onTap:placeAt, onCancelPlacing:cancelPlacing, onMove:movePlace,
+        controls:[{label:'המקום שלנו עכשיו', svg:icons.locate, onClick:() => locateOnce(), pressed:() => !!here}, {label:'עיצוב המפה', svg:palette, onClick:() => mapDesignDialog()}]
+      } : {
+        key, label:`המפה שפותחת את הפרק ${chapter.title}. גוררים ומקרבים כדי לבחור מה ייכנס לעמוד.`, data:() => mapData(key), view:chapter.view,
+        onPin:id => placeDialog(id),
+        // the framing the family chose is kept with the chapter, and the printed book uses it
+        onUserMove:(view, size) => { chapter.view = {cx:view.cx, cy:view.cy, zoom:view.zoom, w:size.w}; save(); paintOpenerNote(); },
+        onFit:() => { delete chapter.view; save(); paintOpenerNote(); },
+        controls:[{label:'עיצוב המפה', svg:palette, onClick:() => mapDesignDialog()}]
       });
     });
   }
@@ -1796,6 +1845,11 @@
         <label class="dt-field"><span>שם המקום</span><input type="text" name="name" value="${esc(p.name)}" required maxlength="150"></label>
         <label class="dt-field"><span>מה היה שם?</span><input type="text" name="note" value="${esc(p.note)}" maxlength="300" placeholder="למשל: הכי טעים בטיול"></label>
         <label class="dt-field"><span>באיזה פרק?</span>${selectChapter(p.chapter, 'name="chapter"')}</label>
+        <fieldset class="dt-field"><legend>הסימון של המקום במפה</legend>
+          <div class="dt-sticker-marks" role="radiogroup">
+            <label><input type="radio" name="sticker" value="" ${p.sticker ? '' : 'checked'}><span class="dt-mark-plain">${esc(markerName())}<small>כמו כל המקומות</small></span></label>
+            ${stickerCatalog.map(s => `<label title="${esc(s.label)}"><input type="radio" name="sticker" value="${s.id}" ${p.sticker === s.id ? 'checked' : ''} aria-label="מדבקה: ${esc(s.label)}"><span class="dt-mark-sticker">${stickerEl(s, false)}</span></label>`).join('')}
+          </div></fieldset>
         <p class="dt-small">${Geo.placed(p) ? 'המקום מסומן במפה. אחרי שבוחרים בו אפשר גם לגרור אותו במפה.' : 'המקום עוד לא סומן במפה.'}</p>
         <div class="dt-controls"><button class="dt-button accent" type="submit">שמירה</button>${button(Geo.placed(p) ? 'הזזה במפה' : 'סימון במפה', 'placeput:' + p.id, 'secondary')}</div>
         <div class="dt-controls">${button('הסרת המקום', 'placeremove:' + p.id, 'secondary')}${button('ביטול', 'close', 'secondary')}</div></form>`);
@@ -1877,6 +1931,106 @@
       el.innerHTML = html; el._html = html;
       if (focused) el.querySelector(`[data-action="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
     });
+  }
+
+  /* ───────────── How the maps look: the style of the map, the markers, the line between the places ───────────── */
+  const styleName = () => (MapKit?.STYLES.find(x => x.id === state.book.mapStyle) || {name:'וינטג׳'}).name;
+  const markerName = () => (MapKit?.MARKERS.find(x => x.id === state.book.marker) || {name:'סיכות'}).name;
+  const looksCache = new Map();
+  function mapDesignMarkup() {
+    const b = state.book;
+    if (!MapKit) return '<h2>עיצוב המפה</h2><p>המפה לא נטענה במכשיר הזה.</p>';
+    return `<h2>עיצוב המפה</h2><p class="dt-small">איך המפות ייראו כאן ובספר המודפס: מפת המקומות, והמפה שפותחת כל פרק.</p>
+      <h3 class="dt-dialog-sub">סגנון המפה</h3>
+      <div class="dt-look-grid" role="radiogroup" aria-label="סגנון המפה">${MapKit.STYLES.map(st => `<button type="button" class="dt-look-card" role="radio" aria-checked="${b.mapStyle === st.id}" data-action="mapstyle:${st.id}">
+        <span class="dt-look-pic" data-look="${st.id}" style="background-color:${st.land}"></span><strong>${st.name}</strong></button>`).join('')}</div>
+      <h3 class="dt-dialog-sub">איך מסמנים מקום</h3>
+      <div class="dt-look-grid dt-marker-grid" role="radiogroup" aria-label="סימון המקומות">${MapKit.MARKERS.map(m => `<button type="button" class="dt-look-card" role="radio" aria-checked="${b.marker === m.id}" data-action="mapmarker:${m.id}">
+        <canvas class="dt-marker-pic" data-marker="${m.id}" width="168" height="120" aria-hidden="true"></canvas><strong>${m.name}</strong></button>`).join('')}</div>
+      <p class="dt-small">מקום אחד יכול לקבל מדבקה במקום סימון: בעריכת המקום, ב״הסימון של המקום במפה״.</p>
+      <label class="dt-preference"><input type="checkbox" data-mapline ${b.mapLine ? 'checked' : ''}>קו מקווקו בין המקומות, לפי סדר המסע</label>
+      <label class="dt-preference"><input type="checkbox" data-auto="openers" ${state.auto.openers ? 'checked' : ''}>מפה בפתיחת כל פרק, באלבום ובספר</label>
+      <div class="dt-controls">${button('סיום', 'close', 'accent')}</div>`;
+  }
+  function mapDesignDialog() { openDialog(`<div data-mapdesign>${mapDesignMarkup()}</div>`); paintLooks(); }
+  /* The previews: each map style drawn with the book's own places (or the north of the country, before there are any). */
+  function paintLooks() {
+    const host = $('dt-overlay').querySelector('[data-mapdesign]');
+    if (!host || !MapKit) return;
+    const b = state.book, data = {...mapData('places'), results:[], selectedId:null, us:null, placing:null};
+    if (!data.places.some(Geo.placed)) data.focus = [[32.95, 35.2], [32.6, 35.6]];
+    const sig = JSON.stringify([data.places.map(p => [p.lat, p.lon, p.sticker]), b.marker, b.mapLine]);
+    host.querySelectorAll('[data-look]').forEach(el => {
+      const id = el.dataset.look, key = id + '|' + sig, got = looksCache.get(key);
+      if (got) { el.style.backgroundImage = `url(${got})`; return; }
+      MapKit.snapshot({data:{...data, style:id}, width:168, height:112, dpr:2, waitMs:4000, names:false, furniture:false}).then(c => {
+        let url = '';
+        try { url = c.toDataURL('image/jpeg', .82); } catch { /* no picture */ }
+        if (!url) return;
+        looksCache.set(key, url);
+        if (el.isConnected) el.style.backgroundImage = `url(${url})`;
+      }).catch(() => {});
+    });
+    const look = MapKit.STYLES.find(x => x.id === b.mapStyle) || MapKit.STYLES[0];
+    host.querySelectorAll('canvas[data-marker]').forEach(cv => {
+      const ctx = cv.getContext('2d');
+      ctx.setTransform(2, 0, 0, 2, 0, 0);
+      ctx.fillStyle = look.land; ctx.fillRect(0, 0, 84, 60);
+      ctx.save(); ctx.strokeStyle = look.accent; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.setLineDash([1.5, 7]);
+      ctx.beginPath(); ctx.moveTo(4, 56); ctx.quadraticCurveTo(26, 50, 42, 46); ctx.stroke(); ctx.restore();
+      MapKit.marker(ctx, {kind:cv.dataset.marker, style:b.mapStyle, x:42, y:cv.dataset.marker === 'dots' || cv.dataset.marker === 'stamps' ? 34 : 50, n:1});
+    });
+  }
+  function repaintMapDesign() {
+    const host = $('dt-overlay').querySelector('[data-mapdesign]');
+    if (!host) return;
+    host.querySelectorAll('[data-action^="mapstyle:"]').forEach(el => el.setAttribute('aria-checked', String(el.dataset.action === 'mapstyle:' + state.book.mapStyle)));
+    host.querySelectorAll('[data-action^="mapmarker:"]').forEach(el => el.setAttribute('aria-checked', String(el.dataset.action === 'mapmarker:' + state.book.marker)));
+    paintLooks();
+  }
+  function setMapLook(kind, id) {
+    const b = state.book;
+    if (kind === 'style' && MAP_STYLES.includes(id)) b.mapStyle = id;
+    else if (kind === 'marker' && MARKERS.includes(id)) b.marker = id;
+    else return;
+    save(); invalidateMaps(); repaintMapDesign();
+    if (kind === 'style') looksCache.clear();
+    announce(kind === 'style' ? `המפות בסגנון ${styleName()}` : `המקומות מסומנים ב${markerName()}`);
+  }
+
+  /* ───────────── The map that opens a chapter in the album ───────────── */
+  const openerOn = () => !!state.auto.openers;
+  function openOpener() {
+    albumOpener = true; boardSel = null; refresh();
+    announce('המפה שפותחת את הפרק');
+    currentSpread.querySelector('[data-action="openerleave"]')?.focus({preventScroll:true});
+  }
+  const openerHint = c => c.view ? 'המסגור שבחרתם נשמר, וכך המפה תודפס בספר.' : 'גוררים ומקרבים את המפה כדי לבחור מה ייכנס לעמוד. כך היא תודפס בספר.';
+  function paintOpenerNote() {
+    root.querySelectorAll('[data-opener-note]').forEach(el => { const c = chapterById(el.dataset.openerNote); if (c) el.textContent = openerHint(c); });
+    root.querySelectorAll('[data-opener-reset]').forEach(el => { el.hidden = !chapterById(el.dataset.openerReset)?.view; });
+  }
+  function openerPage(n, day) {
+    const ch = chapterById(day), at = state.chapters.indexOf(ch), list = chapterPlaces(day), onMap = list.filter(Geo.placed);
+    const count = dayBoard(day).pages.length;
+    return wrap(n, eyebrow('CHAPTER ' + String(at + 1).padStart(2, '0') + ' · WHERE WE WERE') +
+      `<h2>${esc(ch.sub || ch.title)}</h2>
+       <div class="dt-controls dt-board-bar">${selectChapter(day, 'data-album-day aria-label="פרק באלבום"')}${button('עיצוב המפה', 'mapdesign', 'accent')}</div>
+       <div class="dt-page-content dt-board-content"><div class="dt-board-layout">
+         <div class="dt-opener">
+           ${onMap.length ? mapSlot('chapter:' + day, 'dt-map-opener') : `<div class="dt-opener-empty"><p>עוד אין בפרק הזה מקומות במפה.</p><p class="dt-small">מקום שתשמרו בפרק ״${esc(ch.title)}״ יופיע כאן, על המפה שפותחת אותו.</p>${button('להוסיף מקום', 'openerplaces', 'secondary')}</div>`}
+           <div class="dt-opener-title"><span>פרק ${at + 1}</span><strong>${esc(ch.title)}</strong>${ch.date ? `<em>${esc(dateText(ch.date))}</em>` : ''}</div>
+         </div>
+         <div class="dt-board-tools">
+           <div class="dt-pager" role="group" aria-label="העמודים של הפרק ${esc(ch.title)}">
+             <button type="button" class="dt-pager-turn" disabled aria-label="העמוד הקודם">${PAGER_ARROW.prev}</button>
+             <span class="dt-pager-now">המפה שפותחת את הפרק<small>${count === 1 ? 'ועוד עמוד אחד באלבום' : `ועוד ${count} עמודים באלבום`}</small></span>
+             <button type="button" class="dt-pager-turn" data-action="openerleave" aria-label="לעמוד הראשון של הפרק">${PAGER_ARROW.next}</button>
+           </div>
+           ${list.length ? `<ol class="dt-opener-list">${list.map(p => `<li><button type="button" data-action="placeedit:${p.id}"><span>${esc(p.name)}</span>${Geo.placed(p) ? '' : '<small>עוד לא במפה</small>'}</button></li>`).join('')}</ol>` : ''}
+           <div class="dt-page-tools" role="group" aria-label="המפה">${button('המקומות של הפרק', 'openerplaces', 'secondary')}<button type="button" class="dt-button secondary" data-action="openerfit" data-opener-reset="${esc(day)}"${ch.view ? '' : ' hidden'}>חזרה למסגור האוטומטי</button></div>
+           ${onMap.length ? `<p class="dt-small dt-hint" data-opener-note="${esc(day)}">${openerHint(ch)}</p>` : ''}
+         </div></div></div>`, '', 'MEMORIES / ' + ch.title);
   }
   /* ───────────── Photos (IndexedDB, with an honest session-only fallback) ───────────── */
   async function openDB() {
@@ -2112,17 +2266,22 @@
   function bookletContent() {
     const b = state.book, parts = state.print.parts, vol = volumeIndex(), list = orderedPlaces();
     const onPages = new Set(Object.values(state.board).flatMap(bd => bd.pages.flatMap(pg => pg.items.filter(it => it.kind === 'note').map(it => it.ref))));
-    const mapOf = key => MapKit && list.some(Geo.placed)
-      ? () => MapKit.snapshot({data:{...mapData(key), selectedId:null, us:null, suggestions:[], placing:null}, width:520, height:420, dpr:3}) : null;
+    // a map of some places, in the book's look (stickers loaded first), framed as the family chose or around the places
+    const mapOf = (places, saved, width, height) => MapKit && places.some(Geo.placed) ? async () => {
+      await Promise.all(places.filter(p => p.sticker).map(p => loadStickerArt(p.sticker)));
+      const data = {places:places.map((p, i) => ({id:p.id, n:i + 1, name:p.name, lat:p.lat, lon:p.lon, sticker:p.sticker || ''})), style:b.mapStyle, marker:b.marker, line:b.mapLine, sticker:stickerArtOf, results:[]};
+      return MapKit.snapshot({data, width, height, dpr:3, view:saved ? MapKit.viewFor(saved, width) : null});
+    } : null;
     return {
       title:(b.title || 'Daytripping') + ' · Daytripping',
       book:{eyebrow:b.eyebrow, title:b.title, sub:b.sub, credit:bookCredit(), volume:VOLUMES[vol] || String(vol + 1), volumeHe:VOLUMES_HE[vol] || '', back:b.back.text},
       parts,
       counts:{chapters:state.chapters.length, photos:photos.length, places:list.filter(Geo.placed).length},
       chapters:state.chapters.map((c, i) => ({n:i + 1, title:c.title, sub:c.sub, date:c.date ? dateText(c.date) : '', pages:bookletBoard(c.id),
+        opener:state.auto.openers && chapterPlaces(c.id).some(Geo.placed) ? {places:chapterPlaces(c.id).map((p, k) => ({n:k + 1, name:p.name, placed:Geo.placed(p)})), map:mapOf(chapterPlaces(c.id), c.view, 520, 470)} : null,
         notes:parts.moments ? state.notes.filter(x => x.day === c.id && !onPages.has(x.id)).map(x => ({type:x.type, who:x.who, text:quoteText(x)})) : []})),
       places:parts.places ? list.map((p, i) => ({n:i + 1, name:p.name, note:p.note, chapter:chapterTitle(p.chapter), placed:Geo.placed(p)})) : [],
-      map:parts.places ? mapOf('places') : null,
+      map:parts.places ? mapOf(list, null, 520, 420) : null,
       dishes:parts.food ? state.dishes.map(d => {
         const r = d.recipe && (d.recipe.ingredients.length || d.recipe.steps.length) ? d.recipe : null;
         return {name:d.name, chapter:chapterTitle(d.chapter), where:d.where, note:d.note, img:dishPicture(d)?.url || '',
@@ -2323,7 +2482,7 @@
     else if (action === 'chapternew') chapterDialog(null);
     else if (action === 'chapteredit') chapterDialog(arg);
     else if (action === 'chaptermove') moveChapter(args.slice(0, -1).join(':'), Number(args[args.length - 1]));
-    else if (action === 'chapteralbum') { if (chapterById(arg)) { state.albumDay = arg; boardSel = null; save(); show(P.album); } }
+    else if (action === 'chapteralbum') { if (chapterById(arg)) { state.albumDay = arg; boardSel = null; albumOpener = openerOn(); save(); show(P.album); } }
     else if (action === 'chapterdelete') deleteChapterDialog(arg);
     else if (action === 'chapterdrop') dropChapter(arg);
     // places
@@ -2336,6 +2495,19 @@
       if (p) confirmDialog('להסיר את המקום?', `״${esc(p.name)}״ יוסר מהמפה ומהספר.`, 'הסרת המקום', 'placedrop:' + p.id);
     }
     else if (action === 'placedrop') { closeDialog(); const p = removePlace(arg); if (p) announce(`״${p.name}״ הוסר`); }
+    else if (action === 'placesall') { placesAll = true; selectedId = null; refresh(); MapKit?.instance('places')?.fit(true); }
+    else if (action === 'placeschapter') { if (chapterById(arg)) { placesAll = false; state.albumDay = arg; selectedId = null; save(); refresh(); MapKit?.instance('places')?.fit(true); } }
+    // how the maps look, and the map that opens a chapter
+    else if (action === 'mapdesign') mapDesignDialog();
+    else if (action === 'mapstyle') setMapLook('style', arg);
+    else if (action === 'mapmarker') setMapLook('marker', arg);
+    else if (action === 'openerleave') {
+      albumOpener = false; boardSel = null; refresh();
+      announce(`עמוד 1 מתוך ${dayBoard(state.albumDay).pages.length}`);
+      currentSpread.querySelector('.dt-pager [data-action="apage:prev"]')?.focus({preventScroll:true});
+    }
+    else if (action === 'openerplaces') { placesAll = false; state.albumDay = validChapter(state.albumDay); selectedId = null; save(); go(P.places); }
+    else if (action === 'openerfit') { const c = chapterById(state.albumDay); if (c) { delete c.view; save(); MapKit?.instance('chapter:' + c.id)?.fit(true); paintOpenerNote(); } }
     else if (action === 'locate') locateOnce();
     else if (action === 'heresave') saveHere();
     else if (action === 'herehide') forgetHere();
@@ -2434,6 +2606,13 @@
     }
     else if (t.dataset.auto === 'captions') { state.auto.captions = t.checked ? 'chapter' : 'none'; save(); }
     else if (t.dataset.auto === 'moments') { state.auto.moments = t.checked; save(); }
+    else if (t.dataset.auto === 'openers') {
+      state.auto.openers = t.checked;
+      if (!t.checked) albumOpener = false;
+      save(); refresh();
+      announce(t.checked ? 'לכל פרק תהיה מפה בפתיחה, באלבום ובספר' : 'הפרקים ייפתחו בלי מפה');
+    }
+    else if (t.hasAttribute('data-mapline')) { state.book.mapLine = t.checked; save(); invalidateMaps(); paintLooks(); }
     else if (t.dataset.part) { state.print.parts[t.dataset.part] = t.checked; save(); }
     else if (t.hasAttribute('data-style-all')) designAll = t.checked;
     else if (t.hasAttribute('data-quiet')) { state.quiet = t.checked; save(); announce(state.quiet || reduced.matches ? 'הדפים יתחלפו בלי תנועה' : 'הדפדוף התלת־ממדי פעיל'); }
@@ -2460,7 +2639,12 @@
     if (form === 'boardtext' || form === 'boardlist') { submitBoardForm(f, values); return; }
     if (form === 'place') {
       const p = state.places.find(x => x.id === f.dataset.place), name = str(values.get('name'), 150).trim();
-      if (p && name) { Object.assign(p, {name, note:str(values.get('note'), 300).trim(), chapter:validChapter(String(values.get('chapter')))}); save(); closeDialog(); refresh(); announce('המקום עודכן'); }
+      if (p && name) {
+        Object.assign(p, {name, note:str(values.get('note'), 300).trim(), chapter:validChapter(String(values.get('chapter')))});
+        const sticker = String(values.get('sticker') || '');
+        if (stickerById[sticker]) p.sticker = sticker; else delete p.sticker;
+        save(); closeDialog(); refresh(); announce('המקום עודכן');
+      }
       return;
     }
     if (form === 'bookinfo') {
